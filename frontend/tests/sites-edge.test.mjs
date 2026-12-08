@@ -66,5 +66,14 @@ test("Sites initializes real D1, persists settings, and isolates guests", {timeo
     assert.equal((await (await call("settings", guestCookie)).json()).map.qa_marker, undefined);
     assert.equal((await call("satellites/999999999/position", cookie)).status, 200);
     assert.equal((await call("satellites/999999999/track?resolution_seconds=60", cookie)).status, 200);
+    assert.equal((await call("satellites", cookie, "POST", null)).status, 422);
+    assert.equal((await call("satellites", cookie, "POST", [])).status, 422);
+    assert.equal((await call("satellites/999999999/track?start=2026-10-24T00:00:00Z&end=2026-10-23T00:00:00Z", cookie)).status, 422);
+    assert.equal((await call("satellites/999999999/track?start=2026-10-23T00:00:00Z&end=2026-10-27T00:00:00Z&resolution_seconds=10", cookie)).status, 422);
+    const rejectedReset = await worker.fetch(new Request("https://example.test/api/v1/settings/reset", {
+      method:"POST", headers:{Cookie:cookie, Origin:"https://other.example"},
+    }), {DB:db}, {waitUntil(){},passThroughOnException(){}});
+    assert.equal(rejectedReset.status, 403);
+    assert.equal((await (await call("settings", cookie)).json()).map.qa_marker, "persisted");
   } finally { await mf.dispose(); }
 });

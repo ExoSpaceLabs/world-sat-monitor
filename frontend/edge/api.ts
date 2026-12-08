@@ -75,9 +75,12 @@ async function createContext(request: Request, db: DB): Promise<Context> {
   return {db, visitor, setCookie, request};
 }
 
-function checkWrite(ctx: Context) {
+function checkOrigin(ctx: Context) {
   const origin = ctx.request.headers.get("Origin");
   if (origin && origin !== new URL(ctx.request.url).origin) error(403, "Cross-origin modification denied");
+}
+function checkWrite(ctx: Context) {
+  checkOrigin(ctx);
   if (ctx.request.headers.get("Content-Type")?.split(";")[0] !== "application/json"
     && ctx.request.method !== "DELETE") error(415, "JSON request required");
 }
@@ -86,8 +89,12 @@ async function body(ctx: Context) {
   if (Number(ctx.request.headers.get("Content-Length") || 0) > 32768) error(413, "Demo payload too large");
   const raw = await ctx.request.text();
   if (raw.length > 32768) error(413, "Demo payload too large");
-  try { return JSON.parse(raw) as Record<string, unknown>; }
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); }
   catch { return error(400, "Invalid JSON request"); }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+    return error(422, "JSON object required");
+  return parsed as Record<string, unknown>;
 }
 function validateName(value: unknown) {
   const name = asString(value).trim();
@@ -314,6 +321,7 @@ async function handle(ctx: Context): Promise<Response> {
       return response(saved ? JSON.parse(asString(saved.data)) : DEFAULT_APP_SETTINGS);
     }
     if (method === "PUT" || (method === "POST" && id === "reset")) {
+      checkOrigin(ctx);
       const value = id === "reset" ? DEFAULT_APP_SETTINGS : await body(ctx);
       if (!value || typeof value.map !== "object" || typeof value.orbit !== "object") error(422,"Invalid settings");
       await run(db,`INSERT INTO sites_settings(visitor_id,data) VALUES(?,?)
@@ -413,8 +421,10 @@ async function handle(ctx: Context): Promise<Response> {
       const end=atParam(url.searchParams.get("end"),new Date(center.getTime()+5400000));
       const step=Number(url.searchParams.get("resolution_seconds") || 60);
       if (!Number.isFinite(step)) error(422,"Invalid resolution");
-      return response({resolution_seconds:Math.max(10,Math.min(3600,Math.floor(step))),source:source(satRow),
-        points:sampleTrack(omm!,start,end,step,center)});
+      let points: ReturnType<typeof sampleTrack>;
+      try { points = sampleTrack(omm!,start,end,step,center); }
+      catch (reason) { return error(422, reason instanceof Error ? reason.message : "Invalid track request"); }
+      return response({resolution_seconds:Math.max(10,Math.min(3600,Math.floor(step))),source:source(satRow),points});
     }
   }
 
