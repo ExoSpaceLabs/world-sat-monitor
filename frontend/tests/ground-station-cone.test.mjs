@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {stationFrame,rayPointEcef,ecefToConePoint,coneSegments,sectorTriangles,buildConeGeometry,selectConeStations,MAX_RENDERED_CONES} from "../app/domain/ground-station-cone.ts";
-const station=(lat=0,lon=0,el=10)=>({id:1,name:"QA",latitude_deg:lat,longitude_deg:lon,altitude_m:0,min_elevation_deg:el,enabled:true});
+const station=(lat=0,lon=0,el=10)=>({id:1,name:"QA",latitude_deg:lat,longitude_deg:lon,altitude_m:0,min_elevation_deg:el,max_range_km:1000,enabled:true});
 const close=(a,b,tol=1e-6)=>assert.ok(Math.abs(a-b)<tol,`${a} vs ${b}`);
 test("WGS84 reference equator and pole, ENU slant range and elevation",()=>{
   const f=stationFrame(station());

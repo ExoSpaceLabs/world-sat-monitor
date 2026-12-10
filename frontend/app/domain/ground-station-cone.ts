@@ -47,7 +47,7 @@ export function coneSegments(station:GroundStation,rangeKm:number):Array<[ConePo
   }
   // Outline only the rim; a 90° sector is represented by a zenith ray.
   for(let i=0;i<(el===90?1:0);i++){
-    for(let j=0;j<STEPS;j++)result.push([point(i*360/SPOKES,j/STEPS),point(i*360/SPOKES,(j+1)/STEPS)]);
+    for(let j=0;j<STEPS;j++)result.push([point(0,j/STEPS),point(0,(j+1)/STEPS)]);
   }
   return result;
 }
