@@ -129,7 +129,7 @@ export function GroundStationConeLayer({mapSession,stations,visible,rangeKm,stat
     const layer=new ConeLayer(geometryRef.current,s=>{if(active)setStatus(s);});
     ref.current=layer;
     try{if(map.getLayer(layer.id))map.removeLayer(layer.id);map.addLayer(layer);}
-    catch(e){setStatus({ready:false,vertices:0,error:e instanceof Error?e.message:String(e)});}
+    catch(e){const error=e instanceof Error?e.message:String(e);queueMicrotask(()=>{if(active)setStatus({ready:false,vertices:0,error});});}
     return()=>{active=false;if(map.getLayer(layer.id))map.removeLayer(layer.id);if(ref.current===layer)ref.current=null;};
   },[visible,mapSession]);
   return <span hidden={!visible||!status.error} className="gs-cone-status" role={visible&&status.error?"alert":undefined} data-layer="ground-station-cones" data-ready={visible&&status.ready?"true":"false"} data-vertices={visible?status.vertices:0}>{visible&&status.error?"Visibility cone rendering failed: "+status.error:null}</span>;
