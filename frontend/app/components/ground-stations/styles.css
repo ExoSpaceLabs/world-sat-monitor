@@ -28,3 +28,5 @@
 .gs-cone-choices{max-height:180px;overflow:auto;overflow-wrap:anywhere}
 
 .ground-station-manager .gs-manager-editor,.ground-station-manager .gs-manager-list{padding:12px 14px}.gs-manager-list{max-height:300px;overflow:auto;overscroll-behavior:contain}.ground-station-manager button,.settings-tab-content .gs-cone-choices button{border:1px solid var(--line);background:#0b202a;color:#9bdce8;padding:7px;cursor:pointer;font:10px ui-monospace,monospace}.ground-station-manager button:disabled{opacity:.45;cursor:default}.ground-station-manager .gs-activation.is-enabled{border-color:#3e977e;color:#79e0b0}.ground-station-manager .gs-form button[type=submit]{border-color:#3e977e;color:#79e0b0}.ground-station-manager .gs-entry small{white-space:normal}.ground-station-manager .gs-form label{overflow-wrap:anywhere}
+
+.ground-station-manager .gs-cone-range select{min-width:0;width:100%;background:#07151d;color:#d9e8ed;border:1px solid var(--line);padding:7px}

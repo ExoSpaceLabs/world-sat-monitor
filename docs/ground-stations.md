@@ -70,3 +70,15 @@ per-station volume choices, opacity and independent Map reset.
 
 Ground-station display note: hiding station markers also hides their labels;
 visibility volumes remain independently controlled and can remain visible.
+
+Optional range (#59): station max_range_km is null (no configured nominal
+slant-range restriction) or a positive integer in km, bounded only by JSON safe
+integer representation. New stations default to null. Existing explicit finite
+values are retained; legacy GS-01/02 records retain the previous 1000 km migration
+default. The Manager offers Unlimited/Custom plus slider and numeric input.
+Rendering extent is a separate Settings preference (500–10000 km, default 5000).
+A sector closes only when its configured range is within that extent. Otherwise
+only the elevation boundary surface is drawn, fading to zero with no terminal cap
+or rim. The 90 degree mask is a fading zenith ray. D1 retains the old range column
+internally and atomically copies it to a new nullable nominal_range_km column;
+the public API continues to use max_range_km. No RF availability is implied.

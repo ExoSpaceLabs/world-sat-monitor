@@ -55,8 +55,10 @@ void main(){
   float d=b*b-4.0*a*c;
   bool overEarth=u_globe<0.5 || (a>0.0 && d>=0.0 && -b+sqrt(max(d,0.0))>0.0);
   vec3 color=(u_street>0.5&&overEarth)?vec3(0.025,0.035,0.039):vec3(0.25,0.83,0.97);
-  float alpha=mix(0.025,0.24,pow(clamp(1.0-v_fraction,0.0,1.0),1.4));
-  if(u_outline>0.5)alpha=0.56;
+  float remaining=clamp(1.0-abs(v_fraction),0.0,1.0);
+  float alpha=mix(0.025,0.24,pow(remaining,1.4));
+  if(v_fraction<0.0)alpha*=remaining;
+  if(u_outline>0.5)alpha=0.56*(v_fraction<0.0?remaining:1.0);
   fragColor=vec4(color,alpha*u_opacity);
 }`);
     p=gl.createProgram();if(!p)throw Error("Cannot allocate cone program");
@@ -124,7 +126,7 @@ class ConeLayer implements CustomLayerInterface{
         this.dirty=false;
       }
       const globe=Boolean(this.map._camera.transform.getClippingPlane());
-      const vertices=(globe?this.geometry.globe:this.geometry.flat).length/3;
+      const vertices=(globe?this.geometry.globe:this.geometry.flat).length/4;
       const surfaceVertices=(globe?this.geometry.globeSurface:this.geometry.flatSurface).length/4;
       gl.enableVertexAttribArray(shader.vertex);
       gl.useProgram(shader.p);
@@ -149,8 +151,8 @@ class ConeLayer implements CustomLayerInterface{
       gl.drawArrays(gl.TRIANGLES,0,surfaceVertices);
       gl.uniform1f(shader.u("u_outline"),1);
       gl.bindBuffer(gl.ARRAY_BUFFER,globe?this.globe:this.flat);
-      gl.vertexAttribPointer(shader.vertex,3,gl.FLOAT,false,0,0);
-      gl.disableVertexAttribArray(shader.fraction);
+      gl.vertexAttribPointer(shader.vertex,3,gl.FLOAT,false,16,0);
+      gl.vertexAttribPointer(shader.fraction,1,gl.FLOAT,false,16,12);
       gl.drawArrays(gl.LINES,0,vertices);
       this.status({ready:true,vertices:vertices+surfaceVertices,error:null});
     }catch(e){this.status({ready:false,vertices:0,error:e instanceof Error?e.message:String(e)});}
@@ -163,11 +165,11 @@ class ConeLayer implements CustomLayerInterface{
     this.programs.clear();this.vao=null;this.globe=null;this.flat=null;this.globeSurface=null;this.flatSurface=null;this.map=null;
   }
 }
-type Props={mapSession:MapSession|null;stations:GroundStation[];visible:boolean;hiddenIds:number[];opacity:number};
-export function GroundStationConeLayer({mapSession,stations,visible,hiddenIds,opacity}:Props){
+type Props={mapSession:MapSession|null;stations:GroundStation[];visible:boolean;hiddenIds:number[];opacity:number;displayKm:number};
+export function GroundStationConeLayer({mapSession,stations,visible,hiddenIds,opacity,displayKm}:Props){
   const [status,setStatus]=useState<Report>(EMPTY);
   const ref=useRef<ConeLayer|null>(null);
-  const geometry=useMemo(()=>visible&&mapSession?buildConeGeometry(selectConeStations(stations,hiddenIds).stations,mapSession.maplibre.EXTENT):null,[visible,mapSession,stations,hiddenIds]);
+  const geometry=useMemo(()=>visible&&mapSession?buildConeGeometry(selectConeStations(stations,hiddenIds).stations,mapSession.maplibre.EXTENT,displayKm):null,[visible,mapSession,stations,hiddenIds,displayKm]);
   const geometryRef=useRef(geometry);
   const opacityRef=useRef(opacity);
   useEffect(()=>{opacityRef.current=opacity;ref.current?.setOpacity(opacity);},[opacity]);
