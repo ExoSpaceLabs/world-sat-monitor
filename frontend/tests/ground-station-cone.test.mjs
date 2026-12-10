@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {selectShownStations} from "../app/domain/ground-station.ts";
 import {stationFrame,rayPointEcef,ecefToConePoint,coneSegments,sectorTriangles,buildConeGeometry,selectConeStations,MAX_RENDERED_CONES,sectorExtent} from "../app/domain/ground-station-cone.ts";
 const station=(lat=0,lon=0,el=10)=>({id:1,name:"QA",latitude_deg:lat,longitude_deg:lon,altitude_m:0,min_elevation_deg:el,max_range_km:1000,enabled:true});
 const close=(a,b,tol=1e-6)=>assert.ok(Math.abs(a-b)<tol,`${a} vs ${b}`);
@@ -73,4 +74,16 @@ test("unlimited and long-range sectors clip only display geometry, with no rim o
   const ray=buildConeGeometry([{...unlimited,min_elevation_deg:90}],8192,5000);
   assert.equal(ray.globe.length/4,16);assert.equal(ray.globeSurface.length,0);assert.equal(ray.globe.at(-1),-1);
   assert.equal(long.max_range_km,35786);
+});
+
+test("shown station scope is the independent parent gate for live contacts and cones",()=>{
+  const records=[{...station(),id:1},{...station(),id:2},{...station(),id:3,enabled:false}];
+  assert.deepEqual(selectShownStations(records,false,[]),[]);
+  const shown=selectShownStations(records,true,[2]);
+  assert.deepEqual(shown.map(s=>s.id),[1]);
+  assert.deepEqual(selectConeStations(shown,[1]).stations,[]);
+  // Hiding a volume does not remove its station from live contact eligibility.
+  assert.deepEqual(shown.map(s=>s.id),[1]);
+  assert.deepEqual(selectShownStations(records,true,[]).map(s=>s.id),[1,2]);
+  assert.equal(records[1].enabled,true);
 });

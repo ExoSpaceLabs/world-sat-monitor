@@ -68,8 +68,8 @@ activation and elevation with new nominal range default, and repeated migration
 must not reset a configured range. Settings tests cover old display-range removal,
 per-station volume choices, opacity and independent Map reset.
 
-Ground-station display note: hiding station markers also hides their labels;
-visibility volumes remain independently controlled and can remain visible.
+Ground-station display note (superseded by GS-04 visibility hierarchy below):
+hiding station markers now suppresses all dependent display layers.
 
 Optional range (#59): station max_range_km is null (no configured nominal
 slant-range restriction) or a positive integer in km, bounded only by JSON safe
@@ -109,3 +109,16 @@ wait for settingsReady inside the MapLibre construction effect instead of
 conditionally mounting the entire component. Synchronize desired preferences
 before initialization. The existing SSR regression remains intact and now
 checks the loading-state host without a prematurely created WebGL canvas.
+
+GS-04 display eligibility (user decision): enabled in Manager AND globally
+shown AND individually shown in Settings. Per-station marker hide preferences
+persist independently of per-station volume choices; hide/show does not modify
+activation or physical parameters. Global or individual hiding suppresses
+marker, name, cone and future live contact processing/rendering. Cones and live
+contact lines are independently toggled; cone toggle, hidden cone IDs, rendering
+extent and opacity must never affect contact eligibility. The live contact client
+must send only committed eligible station IDs, stop requests and discard stale
+responses when scope changes; backend additionally rejects/skips disabled
+stations before numerical evaluation. Camera occlusion is not a visibility
+preference. Future explicit analysis requests are separate from live rendering
+scope and may choose enabled stations regardless of their map display setting.
