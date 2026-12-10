@@ -82,3 +82,16 @@ only the elevation boundary surface is drawn, fading to zero with no terminal ca
 or rim. The 90 degree mask is a fading zenith ray. D1 retains the old range column
 internally and atomically copies it to a new nullable nominal_range_km column;
 the public API continues to use max_range_km. No RF availability is implied.
+
+Native Street freeze reported during optional-range acceptance (13/15 checks
+passed, Street and subsequent reset not accepted). Recovery: close affected
+browser tab, GET /api/v1/settings, preserve the payload and PUT it back with
+map.basemap="dark" and map.ground_station_cones_visible=false. Never remove
+Compose volumes to recover display settings. Basemap style replacement now
+invalidates custom-layer sessions, uses a complete style replacement rather
+than style diff, pauses camera rotation while transitioning, and reconciles
+settings loaded during initial map construction. Cone shader avoids repeated
+uniform lookups and repeated render exceptions. Browser regression combines
+closed, long-range and unlimited sectors on Street, reload and reset. Exact
+native cause remains unconfirmed; fixture tiles/software WebGL are not native
+GPU or live tile-provider qualification.

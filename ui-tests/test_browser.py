@@ -650,3 +650,49 @@ class BrowserSmokeTests(unittest.TestCase):
             expect(status).to_have_attribute("data-vertices", "0")
         finally:
             self.context.request.delete(BASE_URL + "/api/v1/ground-stations/" + str(station["id"]))
+
+    def test_ui_015_street_with_mixed_visibility_volumes_and_restart(self):
+        self._open()
+        stations=[]
+        try:
+            for index, (lat, lon, nominal) in enumerate([(18,13,1000),(38,30,35786),(65,-10,None)]):
+                response=self.context.request.post(BASE_URL+"/api/v1/ground-stations",data={
+                    "name":"QA-STREET-"+str(index)+"-"+uuid.uuid4().hex[:8],
+                    "latitude_deg":lat,"longitude_deg":lon,"altitude_m":0,
+                    "min_elevation_deg":5,"max_range_km":nominal,"enabled":True})
+                self.assertEqual(response.status,201)
+                stations.append(response.json())
+            panel=self._settings("GROUND STATIONS")
+            panel.get_by_role("slider",name="Visibility rendering distance",exact=True).press("End")
+            panel.get_by_label("Station markers",exact=True).check()
+            panel.get_by_label("Visibility cones",exact=True).check()
+            status=self.page.locator("[data-layer='ground-station-cones']")
+            expect(status).to_have_attribute("data-ready","true",timeout=30000)
+            expect(status).not_to_have_attribute("data-vertices","0")
+            panel=self._settings("MAP")
+            with self.page.expect_response(lambda r:"tile.openstreetmap.org" in r.url and r.status==200,timeout=30000):
+                panel.get_by_role("button",name="STREET",exact=True).click()
+            expect(self.page.locator("footer")).to_contain_text("MAP READY",timeout=30000)
+            expect(status).to_have_attribute("data-ready","true",timeout=30000)
+            expect(status).not_to_have_attribute("data-vertices","0")
+            self._capture_globe("street-mixed-volumes")
+            expect(self.page.locator("footer")).to_contain_text("SETTINGS SAVED",timeout=15000)
+            self.page.reload(wait_until="domcontentloaded")
+            expect(self.page.locator("footer")).to_contain_text("MAP READY",timeout=45000)
+            expect(status).to_have_attribute("data-ready","true",timeout=30000)
+            expect(status).not_to_have_attribute("data-vertices","0")
+            panel=self._settings("MAP")
+            expect(panel.get_by_role("button",name="STREET",exact=True)).to_have_attribute("aria-pressed","true")
+            panel.get_by_role("button",name="THEMED",exact=True).click()
+            expect(self.page.locator("footer")).to_contain_text("MAP READY",timeout=30000)
+            expect(status).to_have_attribute("data-ready","true",timeout=30000)
+            panel=self._settings("GROUND STATIONS")
+            panel.get_by_role("button",name="RESET GROUND STATION SETTINGS",exact=True).click()
+            expect(status).to_have_attribute("data-vertices","0")
+            expect(panel.get_by_role("slider",name="Visibility rendering distance",exact=True)).to_have_value("5000")
+            for station in stations:
+                current=self.context.request.get(BASE_URL+"/api/v1/ground-stations/"+str(station["id"])).json()
+                self.assertEqual(current["max_range_km"],station["max_range_km"])
+        finally:
+            for station in stations:
+                self.context.request.delete(BASE_URL+"/api/v1/ground-stations/"+str(station["id"]))
