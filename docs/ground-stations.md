@@ -42,3 +42,9 @@ station (session-only). Marker visibility and activation are independent.
 Flat Mercator clips at its representable latitude and splits the antimeridian;
 globe rendering uses depth occlusion and supports polar geometry. No RF, contact
 or pass calculations are added by this rendering stage.
+
+Both cone ray range and minimum elevation use sliders. Range is a global display
+preference (100 km increments); station elevation is a per-station operational
+mask (0–90 degrees, 0.1 degree UI increments). Editing an existing station previews
+its cone when enabled and within scope, without mutating stored station data until
+SAVE STATION. Cancel or close discards the preview. Creation uses the same slider.

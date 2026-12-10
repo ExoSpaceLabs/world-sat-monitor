@@ -1,21 +1,22 @@
 "use client";
-import {useState,type FormEvent} from "react";
+import {useEffect,useState,type FormEvent} from "react";
 import type {GroundStation,GroundStationInput} from "../../domain/ground-station";
 import {deleteGroundStation,saveGroundStation} from "../../services/ground-stations-api";
 import {MAX_RENDERED_CONES,selectConeStations} from "../../domain/ground-station-cone";
 
 type Draft={name:string;latitude_deg:string;longitude_deg:string;altitude_m:string;min_elevation_deg:string;enabled:boolean};
 const emptyDraft=():Draft=>({name:"",latitude_deg:"",longitude_deg:"",altitude_m:"0",min_elevation_deg:"10",enabled:true});
-const fields=[["latitude_deg","Latitude (°)",-90,90],["longitude_deg","Longitude (°)",-180,180],["altitude_m","Ellipsoid height (m)",-1000,100000],["min_elevation_deg","Minimum elevation (°)",0,90]] as const;
-type Props={stations:GroundStation[];visible:boolean;names:boolean;cones:boolean;coneRange:number;coneStationId:number|null;onCones:(v:boolean)=>void;onConeRange:(v:number)=>void;onConeStation:(v:number|null)=>void;loaded:boolean;loadError:string|null;onVisibility:(value:boolean)=>void;onNames:(value:boolean)=>void;onSaved:(station:GroundStation)=>void;onDeleted:(id:number)=>void;onRefresh:()=>void;onClose:()=>void};
-export function GroundStationPanel({stations,visible,names,cones,coneRange,coneStationId,onCones,onConeRange,onConeStation,loaded,loadError,onVisibility,onNames,onSaved,onDeleted,onRefresh,onClose}:Props){
+const fields=[["latitude_deg","Latitude (°)",-90,90],["longitude_deg","Longitude (°)",-180,180],["altitude_m","Ellipsoid height (m)",-1000,100000]] as const;
+type Props={stations:GroundStation[];visible:boolean;names:boolean;cones:boolean;coneRange:number;coneStationId:number|null;onCones:(v:boolean)=>void;onConeRange:(v:number)=>void;onConeStation:(v:number|null)=>void;onElevationPreview:(value:{id:number;elevation:number}|null)=>void;loaded:boolean;loadError:string|null;onVisibility:(value:boolean)=>void;onNames:(value:boolean)=>void;onSaved:(station:GroundStation)=>void;onDeleted:(id:number)=>void;onRefresh:()=>void;onClose:()=>void};
+export function GroundStationPanel({stations,visible,names,cones,coneRange,coneStationId,onCones,onConeRange,onConeStation,onElevationPreview,loaded,loadError,onVisibility,onNames,onSaved,onDeleted,onRefresh,onClose}:Props){
   const [draft,setDraft]=useState<Draft>(emptyDraft);
   const [editing,setEditing]=useState<number|undefined>(undefined);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [confirmDelete,setConfirmDelete]=useState<number|null>(null);
-  const reset=()=>{setDraft(emptyDraft());setEditing(undefined);setError("");setConfirmDelete(null);};
-  const edit=(s:GroundStation)=>{setEditing(s.id);setDraft({name:s.name,latitude_deg:String(s.latitude_deg),longitude_deg:String(s.longitude_deg),altitude_m:String(s.altitude_m),min_elevation_deg:String(s.min_elevation_deg),enabled:s.enabled});setError("");setConfirmDelete(null);};
+  useEffect(()=>()=>onElevationPreview(null),[onElevationPreview]);
+  const reset=()=>{onElevationPreview(null);setDraft(emptyDraft());setEditing(undefined);setError("");setConfirmDelete(null);};
+  const edit=(s:GroundStation)=>{onElevationPreview(null);setEditing(s.id);setDraft({name:s.name,latitude_deg:String(s.latitude_deg),longitude_deg:String(s.longitude_deg),altitude_m:String(s.altitude_m),min_elevation_deg:String(s.min_elevation_deg),enabled:s.enabled});setError("");setConfirmDelete(null);};
   const submit=async(e:FormEvent<HTMLFormElement>)=>{
     e.preventDefault();setBusy(true);setError("");
     try{
@@ -38,6 +39,7 @@ export function GroundStationPanel({stations,visible,names,cones,coneRange,coneS
     try{await deleteGroundStation(id);onDeleted(id);if(editing===id)reset();setConfirmDelete(null);}
     catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}
   };
+  const changeElevation=(value:string)=>{setDraft(current=>({...current,min_elevation_deg:value}));if(editing!==undefined)onElevationPreview({id:editing,elevation:Number(value)});};
   const coneSelection=selectConeStations(stations,coneStationId);
   return <aside className="settings-panel ground-station-panel" aria-label="Ground stations">
     <div className="settings-head"><div><small>GROUND SEGMENT</small><h2>GROUND STATIONS</h2></div><button aria-label="Close ground stations" onClick={onClose}>×</button></div>
@@ -54,7 +56,7 @@ export function GroundStationPanel({stations,visible,names,cones,coneRange,coneS
       {!loaded&&!loadError&&<p>Loading stations…</p>}
       {loaded&&!stations.length&&<p className="gs-note">No stations configured.</p>}
       {error&&<p role="alert">{error}</p>}
-      {stations.map(s=><div className="gs-entry" key={s.id}><div><strong>{s.name}</strong><small>{s.latitude_deg.toFixed(3)}°, {s.longitude_deg.toFixed(3)}° · {s.enabled?"ENABLED":"DISABLED"}</small></div>
+      {stations.map(s=><div className="gs-entry" key={s.id}><div><strong>{s.name}</strong><small>{s.latitude_deg.toFixed(3)}°, {s.longitude_deg.toFixed(3)}° · {s.enabled?"ENABLED":"DISABLED"}</small><small>MIN ELEVATION {s.min_elevation_deg}°</small></div>
         <button type="button" className={`gs-activation ${s.enabled?"is-enabled":""}`} disabled={busy} onClick={()=>void toggleStation(s)} aria-label={`${s.enabled?"Disable":"Enable"} ${s.name}`}>{s.enabled?"DISABLE":"ENABLE"}</button>
         <button type="button" disabled={busy} onClick={()=>edit(s)} aria-label={`Edit ${s.name}`}>EDIT</button>
         {confirmDelete===s.id?<><button type="button" disabled={busy} onClick={()=>void remove(s.id)} aria-label={`Confirm delete ${s.name}`}>CONFIRM</button><button type="button" onClick={()=>setConfirmDelete(null)}>CANCEL</button></>:<button type="button" disabled={busy} onClick={()=>setConfirmDelete(s.id)} aria-label={`Delete ${s.name}`}>DELETE</button>}
@@ -64,6 +66,8 @@ export function GroundStationPanel({stations,visible,names,cones,coneRange,coneS
       <form className="gs-form" onSubmit={submit}>
         <label>Station name<input required maxLength={128} value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/></label>
         {fields.map(([key,label,min,max])=><label key={key}>{label}<input type="number" step="any" required min={min} max={max} value={draft[key]} onChange={e=>setDraft({...draft,[key]:e.target.value})}/></label>)}
+        <label className="gs-cone-range gs-elevation-range">Minimum elevation (°) <output>{draft.min_elevation_deg}°</output><input aria-label="Minimum elevation (°)" type="range" min={0} max={90} step={0.1} value={draft.min_elevation_deg} disabled={busy} onChange={e=>changeElevation(e.target.value)}/></label>
+        {editing!==undefined&&<p className="gs-note gs-elevation-hint">Preview on the enabled cone when in scope. SAVE STATION applies the elevation mask; CANCEL EDIT restores the stored value.</p>}
         {editing===undefined&&<label className="gs-toggle"><input type="checkbox" checked={draft.enabled} onChange={e=>setDraft({...draft,enabled:e.target.checked})}/> Enable on creation</label>}
         <button type="submit" disabled={busy||!loaded}>{editing===undefined?"ADD STATION":"SAVE STATION"}</button>
         {editing!==undefined&&<button type="button" disabled={busy} onClick={reset}>CANCEL EDIT</button>}
