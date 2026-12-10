@@ -22,7 +22,13 @@ The Sites worker also restores the nginx `/map/openfreemap/*` proxy route.
 - A labeled synthetic `WORLDSAT-01` spacecraft provides the initial orbit.
   CelesTrak single-object elements and selected small catalog groups use
   OMM/JSON and SGP4 **on demand**. The provider's fetched element sets are
-  cached in D1 for two hours, including stale-on-error fallback.
+  cached in D1 for two hours, including stale-on-error fallback. Cached
+  results retain their original upstream fetch timestamp; overdue stored
+  data is reported as degraded, not as a successful refresh. Failed fetches
+  have a five-minute per-key retry cooldown. Group and batch reads refresh
+  at most three due active members per request, rotating the starting point
+  every five minutes; these are bounded on-demand refreshes, not a worker.
+  A group that exceeds remaining guest capacity is rejected before import.
 - No continuous provider or propagation workers run in Sites: results are
   computed at request time. Timestamps/provenance indicate this.
 - Public safety bounds: 200 satellites per visitor, 200 members per group,

@@ -55,6 +55,10 @@ CREATE TABLE IF NOT EXISTS sites_rate_windows (
   hits INTEGER NOT NULL,
   slot INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS sites_provider_retry (
+  key TEXT PRIMARY KEY,
+  retry_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS sites_cache (
   key TEXT PRIMARY KEY,
   body TEXT NOT NULL,

@@ -75,5 +75,41 @@ test("Sites initializes real D1, persists settings, and isolates guests", {timeo
     }), {DB:db}, {waitUntil(){},passThroughOnException(){}});
     assert.equal(rejectedReset.status, 403);
     assert.equal((await (await call("settings", cookie)).json()).map.qa_marker, "persisted");
+
+    // Deterministic cache fixtures: no real provider requests.
+    const {syntheticOmm} = await import("../edge/orbit.ts");
+    const visitor = cookie.split("=")[1];
+    const old = new Date(Date.now()-3*3600000).toISOString();
+    const fresh = new Date().toISOString();
+    const fixture = id => ({...syntheticOmm(new Date(old)),NORAD_CAT_ID:id,OBJECT_NAME:"QA-"+id});
+    const addCache = (key,data,at) => db.prepare("INSERT INTO sites_cache(key,body,fetched_at) VALUES(?,?,?)").bind(key,JSON.stringify(data),at).run();
+    const sat = await (await call("satellites",cookie,"POST",{name:"QA-12345",active:true,identifiers:[{namespace:"NORAD_CAT_ID",value:"12345"}]})).json();
+    await addCache("gp:12345",[fixture(12345)],old);
+    await db.prepare("INSERT INTO sites_provider_retry(key,retry_at) VALUES(?,?)").bind("gp:12345",new Date(Date.now()+60000).toISOString()).run();
+    const status = await (await call("satellites/"+sat.id+"/orbital-status",cookie)).json();
+    assert.equal(status.element_set.fetched_at,old);
+    assert.equal(status.provider.health,"degraded");
+    const g = await (await call("groups",cookie,"POST",{name:"QA group",group_type:"custom"})).json();
+    await call("groups/"+g.id+"/members",cookie,"POST",{satellite_id:sat.id});
+    const s2 = await (await call("satellites",cookie,"POST",{name:"QA-12346",active:true,identifiers:[{namespace:"NORAD_CAT_ID",value:"12346"}]})).json();
+    await addCache("gp:12346",[fixture(12346)],fresh);
+    await call("groups/"+g.id+"/members",cookie,"POST",{satellite_id:s2.id});
+    const groupStatus = await (await call("groups/"+g.id+"/orbital-status",cookie)).json();
+    assert.equal(groupStatus.provider_health.degraded,1);
+    assert.equal(groupStatus.provider_health.healthy,1);
+    const groupPositions = await (await call("groups/"+g.id+"/positions",cookie)).json();
+    assert.equal(groupPositions.positions.filter(p=>p.position).length,2);
+    // Capacity refusal must leave no partially imported group or satellites.
+    const catalog = Array.from({length:200},(_,i)=>fixture(20000+i));
+    await addCache("group:stations",catalog,fresh);
+    const before = await db.prepare("SELECT count(*) n FROM sites_satellites WHERE visitor_id=?").bind(visitor).first();
+    assert.equal((await call("catalog/groups/stations/import",cookie,"POST",{})).status,422);
+    const after = await db.prepare("SELECT count(*) n FROM sites_satellites WHERE visitor_id=?").bind(visitor).first();
+    assert.equal(after.n,before.n);
+    assert.equal((await db.prepare("SELECT count(*) n FROM sites_groups WHERE visitor_id=? AND source_key='stations'").bind(visitor).first()).n,0);
+    await addCache("group:weather",[fixture(30001),fixture(30002)],fresh);
+    const imported = await call("catalog/groups/weather/import",cookie,"POST",{});
+    assert.equal(imported.status,201,await imported.clone().text());
+    assert.equal((await imported.json()).group.member_count,2);
   } finally { await mf.dispose(); }
 });

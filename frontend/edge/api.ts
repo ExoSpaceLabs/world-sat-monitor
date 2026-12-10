@@ -11,6 +11,8 @@ const REFRESH_MS = 2 * 3_600_000;
 const MAX_SATELLITES = 200;
 const MAX_GROUP_SIZE = 200;
 const MAX_GROUPS = 20;
+const MAX_REFRESH_PER_REQUEST = 3;
+const RETRY_MS = 5 * 60_000;
 let initialized: Promise<void> | null = null;
 
 class ApiError extends Error {
@@ -154,50 +156,84 @@ function groupPosition(row: Row, at: Date) {
   };
 }
 
-async function providerJson(ctx: Context, key: string, url: string, maxAge = REFRESH_MS): Promise<unknown> {
+type ProviderResult = {data: unknown; fetchedAt: string};
+async function providerData(ctx: Context, key: string, url: string, maxAge = REFRESH_MS): Promise<ProviderResult> {
   const cached = await one(ctx.db, "SELECT * FROM sites_cache WHERE key=?", key);
+  const fallback = () => cached ? {data: JSON.parse(asString(cached.body)), fetchedAt: asString(cached.fetched_at)} : null;
   if (cached && Date.now() - Date.parse(asString(cached.fetched_at)) < maxAge)
-    return JSON.parse(asString(cached.body));
-  // All visitors share one upstream throttle so public traffic does not
-  // overwhelm CelesTrak when a new query misses the shared two-hour cache.
+    return fallback()!;
+  const retry = await one(ctx.db, "SELECT retry_at FROM sites_provider_retry WHERE key=?", key);
+  if (retry && Date.parse(asString(retry.retry_at)) > Date.now()) {
+    if (cached) return fallback()!;
+    return error(503, "Provider retry cooldown active");
+  }
+  // Atomic reservation: concurrent requests cannot each read the same old counter.
   const slot = Math.floor(Date.now() / 3_600_000);
-  await run(ctx.db, `INSERT INTO sites_rate_windows(key,hits,slot) VALUES('celestrak',1,?)
+  const rate = await one(ctx.db, `INSERT INTO sites_rate_windows(key,hits,slot) VALUES('celestrak',1,?)
     ON CONFLICT(key) DO UPDATE SET hits=CASE WHEN slot=excluded.slot THEN hits+1 ELSE 1 END,
-      slot=excluded.slot`, slot);
-  const rate = await one(ctx.db, "SELECT hits FROM sites_rate_windows WHERE key='celestrak'");
+      slot=excluded.slot RETURNING hits`, slot);
   if (Number(rate?.hits ?? 0) > 60) {
-    if (cached) return JSON.parse(asString(cached.body));
-    error(429, "Provider query quota reached; retry when the cache refreshes");
+    if (cached) return fallback()!;
+    return error(429, "Provider query quota reached; retry when the cache refreshes");
   }
   try {
-    const res = await fetch(url, {headers: {"Accept": "application/json", "User-Agent": "WorldSatMonitor/1.1 Sites demo"}});
+    const res = await fetch(url, {headers: {"Accept": "application/json", "User-Agent": "WorldSatMonitor/1.1 Sites demo"}, signal: AbortSignal.timeout(10000)});
     if (!res.ok) throw new Error("CelesTrak returned " + res.status);
     const text = await res.text();
-    if (text.length > 2_000_000) error(413, "Provider response exceeds Sites limit");
-    const json = JSON.parse(text) as unknown;
-    await run(ctx.db, `INSERT INTO sites_cache(key,body,fetched_at) VALUES(?,?,?)
-      ON CONFLICT(key) DO UPDATE SET body=excluded.body, fetched_at=excluded.fetched_at`,
-      key, text, iso());
-    return json;
+    if (text.length > 2_000_000) throw new Error("Provider response exceeds Sites limit");
+    const data = JSON.parse(text) as unknown;
+    if (!Array.isArray(data)) throw new Error("Unexpected provider response");
+    const fetchedAt = iso();
+    await ctx.db.batch([
+      ctx.db.prepare(`INSERT INTO sites_cache(key,body,fetched_at) VALUES(?,?,?)
+        ON CONFLICT(key) DO UPDATE SET body=excluded.body, fetched_at=excluded.fetched_at`).bind(key,text,fetchedAt),
+      ctx.db.prepare("DELETE FROM sites_provider_retry WHERE key=?").bind(key),
+    ]);
+    return {data,fetchedAt};
   } catch (ex) {
-    if (cached) return JSON.parse(asString(cached.body)); // stale-if-error
-    error(503, "CelesTrak data unavailable: " + (ex instanceof Error ? ex.message : "provider error"));
+    await run(ctx.db,`INSERT INTO sites_provider_retry(key,retry_at) VALUES(?,?)
+      ON CONFLICT(key) DO UPDATE SET retry_at=excluded.retry_at`,key,new Date(Date.now()+RETRY_MS).toISOString());
+    if (cached) return fallback()!;
+    return error(503, "CelesTrak data unavailable: " + (ex instanceof Error ? ex.message : "provider error"));
   }
 }
+async function providerJson(ctx: Context, key: string, url: string): Promise<unknown> {
+  return (await providerData(ctx,key,url)).data;
+}
+function needsRefresh(row: Row) {
+  return row.source === "celestrak" && Boolean(row.active) && /^\d{1,9}$/.test(asString(row.norad_id))
+    && (!row.omm || !(Date.now()-Date.parse(asString(row.fetched_at)) < REFRESH_MS));
+}
 async function refresh(ctx: Context, row: Row) {
-  if (row.source !== "celestrak" || !row.norad_id || !row.active) return row;
-  if (row.omm && Date.now() - Date.parse(asString(row.fetched_at)) < REFRESH_MS) return row;
+  if (!needsRefresh(row)) return row;
   const id = asString(row.norad_id);
-  if (!/^\d{1,9}$/.test(id)) return row;
   try {
-    const value = await providerJson(ctx, "gp:" + id,
+    const result = await providerData(ctx, "gp:" + id,
       `https://celestrak.org/NORAD/elements/gp.php?CATNR=${id}&FORMAT=JSON`);
-    const omm = arr(value)[0];
-    if (!omm || typeof omm !== "object") return row;
-    await run(ctx.db, "UPDATE sites_satellites SET omm=?,fetched_at=?,updated_at=? WHERE id=? AND visitor_id=?",
-      JSON.stringify(omm), iso(), iso(), row.id, ctx.visitor);
-    return {...row, omm: JSON.stringify(omm), fetched_at: iso()};
+    const omm = arr(result.data).find(v => v && typeof v === "object" && asString((v as Row).NORAD_CAT_ID) === id) as Omm | undefined;
+    if (!omm || (row.omm && Date.parse(result.fetchedAt) <= Date.parse(asString(row.fetched_at)))) return row;
+    const age = sourceAge(omm);
+    if (row.omm && Date.parse(age.epoch) < Date.parse(sourceAge(oom(row)!).epoch)) return row;
+    const encoded = JSON.stringify(omm);
+    await run(ctx.db, "UPDATE sites_satellites SET omm=?,fetched_at=?,updated_at=? WHERE id=? AND visitor_id=? AND (fetched_at IS NULL OR fetched_at < ?)",
+      encoded, result.fetchedAt, iso(), row.id, ctx.visitor,result.fetchedAt);
+    return (await one(ctx.db,"SELECT * FROM sites_satellites WHERE id=? AND visitor_id=?",row.id,ctx.visitor)) ?? row;
   } catch { return row; }
+}
+async function refreshSelection(ctx: Context, selection: Row[]) {
+  // Rotate the starting point by time so an unavailable first member cannot starve the rest.
+  const due = selection.filter(needsRefresh);
+  if (!due.length) return selection;
+  const offset = Math.floor(Date.now()/RETRY_MS) % due.length;
+  const ordered = [...due.slice(offset),...due.slice(0,offset)].slice(0,MAX_REFRESH_PER_REQUEST);
+  const updated = new Map<unknown,Row>();
+  for (const row of ordered) updated.set(row.id,await refresh(ctx,row));
+  return selection.map(row => updated.get(row.id) ?? row);
+}
+function providerHealth(row: Row) {
+  if (!row.omm) return "unknown";
+  if (row.source === "mock") return "healthy";
+  return Date.now()-Date.parse(asString(row.fetched_at)) < REFRESH_MS ? "healthy" : "degraded";
 }
 async function count(ctx: Context, table: "sites_satellites" | "sites_groups") {
   return Number((await one(ctx.db, `SELECT count(*) AS n FROM ${table} WHERE visitor_id=?`, ctx.visitor))?.n ?? 0);
@@ -242,15 +278,16 @@ function status(row: Row) {
   const elements = oom(row);
   const age = elements ? sourceAge(elements) : null;
   const name = asString(row.source);
-  const have = !!elements;
-  const candidate = {name,index:0,selected:true,health: have ? "healthy" : "unknown",
-    last_attempt_at:row.fetched_at,last_success_at:row.fetched_at,last_error_at:null,last_error:null,
+  const health = providerHealth(row);
+  const candidate = {name,index:0,selected:true,health,
+    last_attempt_at:row.fetched_at,last_success_at:row.fetched_at,last_error_at:null,
+    last_error:health === "degraded" ? "Stored provider data is overdue for refresh" : null,
     consecutive_failures:0,next_retry_at:null};
   return {
     satellite:{id:Number(row.id),name:row.name,active:Boolean(row.active)},
     provider:{name,priority:[name],selected_index:0,fallback_active:false,candidates:[candidate],
       health:candidate.health,refresh_interval_seconds:7200,last_attempt_at:row.fetched_at,
-      last_success_at:row.fetched_at,last_error_at:null,last_error:null,consecutive_failures:0,next_retry_at:null},
+      last_success_at:row.fetched_at,last_error_at:null,last_error:candidate.last_error,consecutive_failures:0,next_retry_at:null},
     element_set:elements ? {id:Number(row.id),source:name,source_format:"OMM/JSON",
       epoch:age?.epoch,fetched_at:row.fetched_at,age_seconds:age?.age_seconds,freshness:age?.freshness} : null,
     propagation:elements ? {run_id:"sites-on-demand",generated_at:iso(),
@@ -344,30 +381,43 @@ async function handle(ctx: Context): Promise<Response> {
         const def = DEFINITIONS.find(([k]) => k === op);
         if (!def) error(404,"Unknown catalog group");
         if (await count(ctx,"sites_groups") >= MAX_GROUPS) error(429,"Demo group limit reached");
-        const omms = arr(await providerJson(ctx,"group:"+op,
-          "https://celestrak.org/NORAD/elements/gp.php?GROUP="+encodeURIComponent(op!)+"&FORMAT=JSON"));
+        const result = await providerData(ctx,"group:"+op,
+          "https://celestrak.org/NORAD/elements/gp.php?GROUP="+encodeURIComponent(op!)+"&FORMAT=JSON");
+        const omms = arr(result.data);
         if (omms.length > MAX_GROUP_SIZE) error(422,
           "This group exceeds the 200-satellite public Sites demo limit; select a smaller constellation");
         const now = iso();
         const existed = await one(db,"SELECT id FROM sites_groups WHERE visitor_id=? AND source_key=?",visitor,op);
         if (existed) error(409,"Group already imported");
-        const inserted = await run(db,`INSERT INTO sites_groups(visitor_id,name,group_type,source,source_key,created_at,updated_at)
-          VALUES(?,?,'constellation','celestrak',?,?,?)`, visitor, def![1],op,now,now);
-        const gid = Number(inserted.meta.last_row_id);
-        let created = 0;
+        const catalog = new Map<string,Row>();
         for (const raw of omms) {
-          if (!raw || typeof raw !== "object") continue;
-          const omm = raw as Row,id = asString(omm.NORAD_CAT_ID);
-          if (!/^\d{1,9}$/.test(id)) continue;
-          let sat = await one(db,"SELECT id FROM sites_satellites WHERE visitor_id=? AND norad_id=?",visitor,id);
-          if (!sat) {
-            if (await count(ctx,"sites_satellites") >= MAX_SATELLITES) break;
-            const made = await run(db,`INSERT INTO sites_satellites(visitor_id,name,norad_id,active,source,omm,fetched_at,created_at,updated_at)
-              VALUES(?,?,?,1,'celestrak',?,?,?,?)`,visitor,asString(omm.OBJECT_NAME || id),id,JSON.stringify(omm),now,now,now);
-            sat = {id:made.meta.last_row_id}; created++;
-          }
-          await run(db,"INSERT OR IGNORE INTO sites_group_members(group_id,satellite_id,added_at) VALUES(?,?,?)",gid,sat.id,now);
+          if (!raw || typeof raw !== "object") error(502,"Invalid provider group record");
+          const omm = raw as Row, norad = asString(omm.NORAD_CAT_ID);
+          if (!/^\d{1,9}$/.test(norad) || catalog.has(norad)) error(502,"Invalid or duplicate provider group identity");
+          catalog.set(norad,omm);
         }
+        if (!catalog.size) error(502,"Provider group is empty");
+        const local = await rows(db,"SELECT norad_id FROM sites_satellites WHERE visitor_id=?",visitor);
+        const existingIds = new Set(local.map(s=>asString(s.norad_id)));
+        const created = [...catalog.keys()].filter(norad=>!existingIds.has(norad)).length;
+        if (local.length + created > MAX_SATELLITES)
+          error(422,"Group exceeds remaining satellite capacity; no changes made");
+        const data = JSON.stringify([...catalog.values()]);
+        // D1 batch is atomic; JSON expansion keeps SQL statement count independent of group size.
+        await db.batch([
+          db.prepare(`INSERT INTO sites_groups(visitor_id,name,group_type,source,source_key,created_at,updated_at)
+            VALUES(?,?,'constellation','celestrak',?,?,?)`).bind(visitor,def![1],op,now,now),
+          db.prepare(`INSERT OR IGNORE INTO sites_satellites(visitor_id,name,norad_id,active,source,omm,fetched_at,created_at,updated_at)
+            SELECT ?,coalesce(json_extract(value,'$.OBJECT_NAME'),cast(json_extract(value,'$.NORAD_CAT_ID') AS TEXT)),
+              cast(json_extract(value,'$.NORAD_CAT_ID') AS TEXT),1,'celestrak',value,?,?,?
+            FROM json_each(?)`).bind(visitor,result.fetchedAt,now,now,data),
+          db.prepare(`INSERT OR IGNORE INTO sites_group_members(group_id,satellite_id,added_at)
+            SELECT g.id,s.id,? FROM sites_groups g JOIN sites_satellites s ON s.visitor_id=g.visitor_id
+            JOIN json_each(?) j ON s.norad_id=cast(json_extract(j.value,'$.NORAD_CAT_ID') AS TEXT)
+            WHERE g.visitor_id=? AND g.source='celestrak' AND g.source_key=?`).bind(now,data,visitor,op),
+        ]);
+        const imported = await one(db,"SELECT id FROM sites_groups WHERE visitor_id=? AND source='celestrak' AND source_key=?",visitor,op);
+        const gid = Number(imported?.id);
         const payload = await groupPayload(ctx,await group(ctx,String(gid)));
         return response({provider:"celestrak",key:op,
           group:{id:gid,name:payload.name,member_count:payload.member_count,active_member_count:payload.active_member_count},
@@ -485,13 +535,15 @@ async function handle(ctx: Context): Promise<Response> {
     if (op === "display" && method === "DELETE") { checkWrite(ctx); return empty(); }
     if (op === "positions" && method === "GET") {
       const at=atParam(url.searchParams.get("at"));
-      const sat=(await members(ctx,id!)).filter(r => url.searchParams.get("active_only")!=="true" || r.active);
+      const sat=await refreshSelection(ctx,(await members(ctx,id!)).filter(r => url.searchParams.get("active_only")!=="true" || r.active));
       return response({group:await groupPayload(ctx,g),generated_at:iso(),
         positions:sat.map(s => groupPosition(s,at))});
     }
     if (op === "orbital-status" && method === "GET") {
-      const sat=await members(ctx,id!);
+      const sat=await refreshSelection(ctx,await members(ctx,id!));
       const total=sat.length,available=sat.filter(s=>!!s.omm).length;
+      const healthy=sat.filter(s=>providerHealth(s)==="healthy").length;
+      const degraded=sat.filter(s=>providerHealth(s)==="degraded").length;
       const ages=sat.map(s=>oom(s)).filter((o):o is Omm=>o!==null).map(o=>sourceAge(o));
       const freshness={fresh:ages.filter(a=>a.freshness==="fresh").length,
         aging:ages.filter(a=>a.freshness==="aging").length,
@@ -503,10 +555,10 @@ async function handle(ctx: Context): Promise<Response> {
       return response({group:grp,generated_at:iso(),refresh_interval_seconds:7200,group_provider:null,
         members:{total,active:grp.active_member_count},
         coverage:{element_sets:pct(available),current_state:pct(available),current_on_latest_elements:pct(available)},
-        freshness,provider_health:{healthy:available,degraded:0,backoff:0,unknown:total-available,
+        freshness,provider_health:{healthy,degraded,backoff:0,unknown:total-available,
           providers:{celestrak:sat.filter(s=>s.source==="celestrak").length},
           oldest_success_at:null,newest_success_at:null},
-        attention:{total:total-available,members:[]},
+        attention:{total:total-healthy,members:[]},
       });
     }
     if (op === "satellites" && method === "DELETE") {
@@ -527,7 +579,7 @@ async function handle(ctx: Context): Promise<Response> {
     const selected=all.filter(s=>(ids.includes(Number(s.id))||norads.includes(asString(s.norad_id)))
       && (b.active_only===false || Boolean(s.active)));
     return response({generated_at:iso(),requested:ids.length+norads.length,returned:selected.length,
-      positions:selected.map(s=>groupPosition(s,at))});
+      positions:(await refreshSelection(ctx,selected)).map(s=>groupPosition(s,at))});
   }
   return error(404,"Unknown API endpoint");
 }
