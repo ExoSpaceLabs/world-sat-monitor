@@ -29,3 +29,83 @@ Station activation is an explicit per-row ENABLE/DISABLE action, persisted immed
 on successful API response; editing coordinates or elevation is separate. The creation
 form can create a disabled station. Global marker visibility never modifies station
 activation. Activation errors leave the last confirmed state visible.
+
+GS-03 implementation: WGS84 geodetic station converted to ECEF, local ENU
+unit rays at the configured elevation mask, and ECEF points converted back to
+geodetic positions for MapLibre's spherical 3D rendering. The cyan wireframe
+uses 48 ring edges and 12 sampled rays; 90° degenerates to the zenith ray.
+Range is slant ray length (100–5000 km; default 1000 km), not a physical
+communication limit. Negative ellipsoid heights are clamped to the visual map
+surface; the geometry model retains the actual station height. Cone visibility
+and range persist; scope is all enabled (max 64, explicit count) or one selected
+station (session-only). Marker visibility and activation are independent.
+Flat Mercator clips at its representable latitude and splits the antimeridian;
+globe rendering uses depth occlusion and supports polar geometry. No RF, contact
+or pass calculations are added by this rendering stage.
+
+Both cone ray range and minimum elevation use sliders. Range is a global display
+preference (100 km increments); station elevation is a per-station operational
+mask (0–90 degrees, 0.1 degree UI increments). Editing an existing station previews
+its cone when enabled and within scope, without mutating stored station data until
+SAVE STATION. Cancel or close discards the preview. Creation uses the same slider.
+
+Rendering revision after native review: the visibility region is a spherical
+sector (slant range centred on the station), comprising tessellated elevation-mask
+side and spherical outer cap. Surface opacity fades with normalized slant range;
+only the rim boundary remains outlined, except a zenith ray at 90 degrees.
+Street basemap uses the same camera-ray/Earth overlap contrast convention as
+orbital tracks: black over the Earth disk and cyan in space, including in the
+fragment shader. Flat Mercator clips triangles at the world edges. This is a
+translucent boundary mesh, not volumetric ray marching or an RF link budget.
+Per-station range and consolidated navigation are tracked separately in #56/#57.
+
+GS-03B: max_range_km is now a station-owned nominal slant limit (integer 100–5000 km; default 1000 km for legacy and new records). The previous display-only global range is discarded, not converted into physical capability. PostgreSQL and D1 apply additive migrations without deleting stations. Both range and elevation preview while editing and persist only on Save. Global volume opacity and per-ID hidden-volume preferences persist separately from activation. A future link budget must qualify the nominal range; this is not measured RF capability.
+
+GS-03C: navigation now has one Settings button (Map / Orbital / Ground Stations) and Manager (Single / Grouped / Ground Stations). Manager owns station definition, operational activation and CRUD; editor above a separately scrollable registry. Settings owns rendering only, with independent category resets; resetting Map does not reset station rendering or physical data. The existing Single/Group orbital settings continue to follow the selected display mode. Ground station slider previews are cancelled when leaving the Manager tab or closing it.
+
+Migration regression coverage: old PostgreSQL and D1 station rows retain identity,
+activation and elevation with new nominal range default, and repeated migration
+must not reset a configured range. Settings tests cover old display-range removal,
+per-station volume choices, opacity and independent Map reset.
+
+Ground-station display note: hiding station markers also hides their labels;
+visibility volumes remain independently controlled and can remain visible.
+
+Optional range (#59): station max_range_km is null (no configured nominal
+slant-range restriction) or a positive integer in km, bounded only by JSON safe
+integer representation. New stations default to null. Existing explicit finite
+values are retained; legacy GS-01/02 records retain the previous 1000 km migration
+default. The Manager offers Unlimited/Custom plus slider and numeric input.
+Rendering extent is a separate Settings preference (500–10000 km, default 5000).
+A sector closes only when its configured range is within that extent. Otherwise
+only the elevation boundary surface is drawn, fading to zero with no terminal cap
+or rim. The 90 degree mask is a fading zenith ray. D1 retains the old range column
+internally and atomically copies it to a new nullable nominal_range_km column;
+the public API continues to use max_range_km. No RF availability is implied.
+
+Native Street freeze reported during optional-range acceptance (13/15 checks
+passed, Street and subsequent reset not accepted). Recovery: close affected
+browser tab, GET /api/v1/settings, preserve the payload and PUT it back with
+map.basemap="dark" and map.ground_station_cones_visible=false. Never remove
+Compose volumes to recover display settings. Basemap style replacement now
+invalidates custom-layer sessions, uses a complete style replacement rather
+than style diff, pauses camera rotation while transitioning, and reconciles
+settings loaded during initial map construction. Cone shader avoids repeated
+uniform lookups and repeated render exceptions. Browser regression combines
+closed, long-range and unlimited sectors on Street, reload and reset. Exact
+native cause remains unconfirmed; fixture tiles/software WebGL are not native
+GPU or live tile-provider qualification.
+
+Native follow-up: Street contrast and station reset passed; reload displayed
+Themed while the Settings selection remained Street. Map construction now
+waits for the initial settings request (including failure/default handling).
+The globe host exposes the installed basemap derived from actual map sources.
+The mixed-sector regression delays settings hydration, verifies persisted
+Street/volume preferences, requires a Street tile response after reload, and
+checks the installed source and restored cone readiness before switching back.
+
+SSR compatibility correction: retain the GlobeMap shell in initial HTML;
+wait for settingsReady inside the MapLibre construction effect instead of
+conditionally mounting the entire component. Synchronize desired preferences
+before initialization. The existing SSR regression remains intact and now
+checks the loading-state host without a prematurely created WebGL canvas.

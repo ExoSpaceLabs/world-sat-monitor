@@ -90,7 +90,7 @@ test("themed basemap source errors install the real fallback style", async () =>
 
   assert.match(text, /fallbackActiveRef/);
   assert.match(text, /basemapRef\.current !== "dark"/);
-  assert.match(text, /map\.setStyle\(fallbackStyle\(\)\)/);
+  assert.match(text, /map\.setStyle\(fallbackStyle\(\), \{diff: false\}\)/);
   assert.match(text, /fallbackActiveRef\.current \? "fallback" : "ready"/);
 });
 
@@ -133,4 +133,23 @@ test("street satellite marker uses placement-aware earth-disk overlap for map ve
   assert.match(styles, /\.satellite-marker\.street-surface/);
   assert.match(styles, /\.satellite-marker\.street-space/);
   assert.match(styles, /#16cfe3/);
+});
+
+test("basemap replacement invalidates custom layer sessions and avoids style diff",async()=>{
+  const globe=await source(globeMapUrl);
+  assert.match(globe,/onMapSession\(null\)/);
+  assert.match(globe,/setStyle\(style, \{diff: false\}\)/);
+  assert.match(globe,/!styleTransitionRef\.current && earthMovesUnderCamera/);
+  assert.match(globe,/initialBasemap !== basemapRef\.current/);
+});
+
+test("globe construction waits for persisted settings and exposes the installed basemap",async()=>{
+  const monitor=await source(new URL("../app/components/world-sat-monitor/WorldSatMonitor.tsx",import.meta.url));
+  const globe=await source(globeMapUrl);
+  assert.match(monitor,/<GlobeMap settingsReady=\{settingsLoaded\} basemap=\{basemap\}/);
+  assert.match(globe,/if \(!settingsReady\) return;/);
+  assert.ok(globe.indexOf("if (!settingsReady) return;")<globe.indexOf("new maplibre.Map"));
+  assert.match(globe,/\}, \[settingsReady\]\);/);
+  assert.match(globe,/dataset\.activeBasemap = actualBasemap/);
+  assert.match(globe,/map\.getSource\("osm-standard"\) \? "street"/);
 });

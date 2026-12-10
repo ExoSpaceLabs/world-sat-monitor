@@ -62,3 +62,13 @@ test("about control is docked in the footer band", async () => {
   assert.match(css, /\.about-trigger\{[^}]*bottom:3px/);
   assert.match(css, /\.about-panel\{[^}]*bottom:42px/);
 });
+
+test("Manager and Settings have separate ground station responsibilities",async()=>{
+  const manager=await read("app/components/ground-stations/GroundStationPanel.tsx");
+  const settings=await read("app/components/settings/GroundStationSettings.tsx");
+  const monitor=await read("app/components/world-sat-monitor/WorldSatMonitor.tsx");
+  assert.ok(manager.indexOf('className="gs-manager-editor"')<manager.indexOf('className="gs-manager-list"'));
+  assert.match(manager,/Maximum slant range/);assert.doesNotMatch(manager,/Volume opacity|Station markers/);
+  assert.match(settings,/Volume opacity/);assert.doesNotMatch(settings,/saveGroundStation|deleteGroundStation/);
+  assert.match(monitor,/aria-label="Open settings"/);assert.doesNotMatch(monitor,/aria-label="Open (map settings|orbital settings|ground stations)"/);
+});

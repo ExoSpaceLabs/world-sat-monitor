@@ -103,5 +103,30 @@ class JsonSettingsStoreTests(unittest.TestCase):
             self.assertFalse(migrated.group_orbit.direction_vector_enabled)
 
 
+    def test_ground_station_display_preferences_migrate_independently(self):
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary) / "settings.json"
+            raw = AppSettings().model_dump(mode="json")
+            raw["map"].pop("ground_station_hidden_cone_ids")
+            raw["map"].pop("ground_station_volume_opacity")
+            raw["map"].pop("ground_station_render_extent_km")
+            raw["map"]["ground_station_cone_range_km"] = 4500
+            raw["map"]["ground_station_cones_visible"] = True
+            path.write_text(json.dumps(raw), encoding="utf-8")
+            store = JsonSettingsStore(path)
+            saved = store.load()
+            self.assertTrue(saved.map.ground_station_cones_visible)
+            self.assertEqual(saved.map.ground_station_hidden_cone_ids, [])
+            self.assertNotIn("ground_station_cone_range_km", saved.map.model_dump())
+            saved.map.ground_station_hidden_cone_ids = [42]
+            self.assertEqual(saved.map.ground_station_render_extent_km,5000)
+            saved.map.ground_station_volume_opacity = 0.35
+            saved.map.ground_station_render_extent_km = 10000
+            store.save(saved)
+            self.assertEqual(store.load().map.ground_station_hidden_cone_ids, [42])
+            self.assertAlmostEqual(store.load().map.ground_station_volume_opacity, 0.35)
+            self.assertEqual(store.load().map.ground_station_render_extent_km,10000)
+
+
 if __name__ == "__main__":
     unittest.main()

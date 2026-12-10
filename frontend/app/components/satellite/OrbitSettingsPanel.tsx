@@ -16,7 +16,6 @@ type OrbitSettingsPanelProps = {
   onSingleChange: (settings: OrbitDisplaySettings) => void;
   onGroupChange: (settings: GroupOrbitDisplaySettings) => void;
   onReset: () => void;
-  onClose: () => void;
 };
 
 function notifyOrbitDisplayChange(settings: OrbitDisplaySettings) {
@@ -44,7 +43,6 @@ export function OrbitSettingsPanel({
   onSingleChange,
   onGroupChange,
   onReset,
-  onClose,
 }: OrbitSettingsPanelProps) {
   const commitSingle = (next: OrbitDisplaySettings) => {
     notifyOrbitDisplayChange(next);
@@ -62,15 +60,7 @@ export function OrbitSettingsPanel({
   };
 
   return (
-    <aside className="settings-panel orbit-settings-panel" aria-label={displayMode === "group" ? "Group settings" : "Object settings"}>
-      <div className="settings-head">
-        <div>
-          <small>{displayMode === "group" ? "CONSTELLATION DISPLAY + PROPAGATION" : "SELECTED OBJECT DISPLAY"}</small>
-          <h2>{displayMode === "group" ? "GROUP SETTINGS" : "OBJECT SETTINGS"}</h2>
-        </div>
-        <button onClick={onClose} aria-label="Close settings">×</button>
-      </div>
-
+    <div className="settings-tab-content" role="region" aria-label={displayMode === "group" ? "Group settings" : "Object settings"}>
       {displayMode === "satellite" ? (
         <>
           <section>
@@ -148,6 +138,6 @@ export function OrbitSettingsPanel({
 
       <div className="rotation-state"><span>PERSISTENCE</span><b>/data/settings.json</b></div>
       <button className="settings-reset" onClick={reset}>RESET {displayMode === "group" ? "GROUP" : "OBJECT"} SETTINGS</button>
-    </aside>
+    </div>
   );
 }

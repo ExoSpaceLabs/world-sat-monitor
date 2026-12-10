@@ -16,6 +16,8 @@ class GroundStationInput(BaseModel):
     longitude_deg: float = Field(ge=-180, le=180, strict=True)
     altitude_m: float = Field(ge=-1000, le=100000, strict=True)
     min_elevation_deg: float = Field(default=10, ge=0, le=90, strict=True)
+    # Safe integer bound is a serialization limit, not a physical range limit.
+    max_range_km: int | None = Field(default=None, gt=0, le=9007199254740991, strict=True)
     enabled: bool = Field(default=True, strict=True)
 
     @field_validator("longitude_deg")
@@ -44,8 +46,8 @@ def get_ground_station(station_id: int):
 def create_ground_station(value: GroundStationInput):
     with connect() as connection:
         record = connection.execute(
-            """INSERT INTO ground_stations(name,latitude_deg,longitude_deg,altitude_m,min_elevation_deg,enabled)
-               VALUES (%(name)s,%(latitude_deg)s,%(longitude_deg)s,%(altitude_m)s,%(min_elevation_deg)s,%(enabled)s)
+            """INSERT INTO ground_stations(name,latitude_deg,longitude_deg,altitude_m,min_elevation_deg,max_range_km,enabled)
+               VALUES (%(name)s,%(latitude_deg)s,%(longitude_deg)s,%(altitude_m)s,%(min_elevation_deg)s,%(max_range_km)s,%(enabled)s)
                RETURNING *""", value.model_dump()).fetchone()
     return record
 
@@ -56,7 +58,7 @@ def replace_ground_station(station_id: int, value: GroundStationInput):
         record = connection.execute(
             """UPDATE ground_stations SET name=%(name)s,latitude_deg=%(latitude_deg)s,
                longitude_deg=%(longitude_deg)s,altitude_m=%(altitude_m)s,min_elevation_deg=%(min_elevation_deg)s,
-               enabled=%(enabled)s,updated_at=NOW() WHERE id=%(id)s RETURNING *""",
+               max_range_km=%(max_range_km)s,enabled=%(enabled)s,updated_at=NOW() WHERE id=%(id)s RETURNING *""",
             {**value.model_dump(), "id": station_id}).fetchone()
     if record is None:
         raise HTTPException(404, "ground station not found")

@@ -26,6 +26,7 @@ type RotationReason = "active" | "follow" | "zoom";
 
 type GlobeMapProps = {
   basemap: Basemap;
+  settingsReady: boolean;
   children?: ReactNode;
   followSatellite: boolean;
   resetKey: number;
@@ -76,6 +77,7 @@ function makeAtmosphereTransparent(map: MapLibreMap) {
 
 export function GlobeMap({
   basemap,
+  settingsReady,
   children,
   followSatellite,
   resetKey,
@@ -98,6 +100,7 @@ export function GlobeMap({
   const themeBaseColorRef = useRef(themeBaseColor);
   const themeContrastRef = useRef(themeContrast);
   const fallbackActiveRef = useRef(false);
+  const styleTransitionRef = useRef(true);
   const followRef = useRef(followSatellite);
   const timeScaleRef = useRef(timeScale);
   const earthRotationRef = useRef(0);
@@ -111,7 +114,18 @@ export function GlobeMap({
     callbacksRef.current = {onMapSession, onMapState, onOrientationChange, onRotationChange};
   }, [onMapSession, onMapState, onOrientationChange, onRotationChange]);
 
+  // Keep the SSR globe shell mounted. Capture hydrated preferences before
+  // the construction effect runs, including settings arriving during import.
   useEffect(() => {
+    if (!mapRef.current) {
+      basemapRef.current = basemap;
+      themeBaseColorRef.current = themeBaseColor;
+      themeContrastRef.current = themeContrast;
+    }
+  }, [basemap, themeBaseColor, themeContrast, settingsReady]);
+
+  useEffect(() => {
+    if (!settingsReady) return;
     let disposed = false;
     let map: MapLibreMap | null = null;
     let animationFrame = 0;
@@ -133,9 +147,12 @@ export function GlobeMap({
       );
     };
 
+    const initialBasemap = basemapRef.current;
+    const initialBaseColor = themeBaseColorRef.current;
+    const initialContrast = themeContrastRef.current;
     void Promise.all([
       import("maplibre-gl"),
-      loadBasemapStyle(basemapRef.current, {
+      loadBasemapStyle(initialBasemap, {
         baseColor: themeBaseColorRef.current,
         contrast: themeContrastRef.current,
       }).catch(() => {
@@ -166,6 +183,13 @@ export function GlobeMap({
       map.on("style.load", () => {
         if (!map || !maplibreRef.current) return;
         makeAtmosphereTransparent(map);
+        // Report the installed source, not the requested settings value.
+        const actualBasemap = map.getSource("osm-standard") ? "street"
+          : map.getSource("satellite-imagery") ? "satellite"
+          : map.getSource("esri-dark-base") ? "dark"
+          : map.getSource("osm-fallback") ? "fallback" : "unknown";
+        if (containerRef.current) containerRef.current.dataset.activeBasemap = actualBasemap;
+        styleTransitionRef.current = false;
         styleRevisionRef.current += 1;
         callbacksRef.current.onMapSession({
           map,
@@ -178,10 +202,40 @@ export function GlobeMap({
         callbacksRef.current.onMapState("fallback");
         if (!map || fallbackActiveRef.current || basemapRef.current !== "dark") return;
         fallbackActiveRef.current = true;
-        map.setStyle(fallbackStyle());
+        styleTransitionRef.current = true;
+        callbacksRef.current.onMapSession(null);
+        map.setStyle(fallbackStyle(), {diff: false});
+      });
+      map.on("webglcontextlost", () => {
+        styleTransitionRef.current = true;
+        callbacksRef.current.onMapSession(null);
+        callbacksRef.current.onMapState("fallback");
       });
       map.on("move", () => reportOrientation());
       map.once("load", () => reportOrientation(true));
+      // Settings may arrive while the dynamic import or initial style is loading.
+      // Reconcile the latest requested style instead of leaving startup on a stale map.
+      if (initialBasemap !== basemapRef.current || initialBaseColor !== themeBaseColorRef.current || initialContrast !== themeContrastRef.current) {
+        const requestId = ++styleRequestRef.current;
+        const desired = basemapRef.current;
+        fallbackActiveRef.current = false;
+        void loadBasemapStyle(desired, {baseColor: themeBaseColorRef.current, contrast: themeContrastRef.current})
+          .then(next => {
+            if (!disposed && requestId === styleRequestRef.current && mapRef.current) {
+              styleTransitionRef.current = true;
+              callbacksRef.current.onMapSession(null);
+              callbacksRef.current.onMapState("loading");
+              mapRef.current.setStyle(next, {diff: false});
+            }
+          }).catch(() => {
+            if (!disposed && requestId === styleRequestRef.current && mapRef.current) {
+              fallbackActiveRef.current = true;
+              styleTransitionRef.current = true;
+              callbacksRef.current.onMapSession(null);
+              mapRef.current.setStyle(fallbackStyle(), {diff: false});
+            }
+          });
+      }
 
       const canvas = map.getCanvasContainer();
       const beginPointerInteraction = () => {
@@ -237,7 +291,7 @@ export function GlobeMap({
           * Math.max(0, timeScaleRef.current);
         earthRotationRef.current += rotationDelta;
 
-        if (earthMovesUnderCamera && rotationDelta !== 0) {
+        if (!styleTransitionRef.current && earthMovesUnderCamera && rotationDelta !== 0) {
           if (userInteracting || map.isMoving()) {
             pendingMapRotationRef.current += rotationDelta;
           } else {
@@ -259,6 +313,8 @@ export function GlobeMap({
 
     return () => {
       disposed = true;
+      styleRequestRef.current += 1;
+      styleTransitionRef.current = true;
       cancelAnimationFrame(animationFrame);
       cleanupInteraction?.();
       callbacksRef.current.onMapSession(null);
@@ -266,7 +322,7 @@ export function GlobeMap({
       mapRef.current = null;
       maplibreRef.current = null;
     };
-  }, []);
+  }, [settingsReady]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -274,7 +330,13 @@ export function GlobeMap({
     const baseColorChanged = themeBaseColorRef.current !== themeBaseColor;
     const contrastChanged = themeContrastRef.current !== themeContrast;
     const themeChanged = basemap === "dark" && (baseColorChanged || contrastChanged);
-    if (!map || (!basemapChanged && !themeChanged)) return;
+    if (!map) {
+      basemapRef.current = basemap;
+      themeBaseColorRef.current = themeBaseColor;
+      themeContrastRef.current = themeContrast;
+      return;
+    }
+    if (!basemapChanged && !themeChanged) return;
 
     if (!basemapChanged && themeChanged) {
       const surfaceLayerReady = Boolean(map.getLayer(THEMED_SURFACE_LAYER_ID));
@@ -298,15 +360,18 @@ export function GlobeMap({
     themeContrastRef.current = themeContrast;
     fallbackActiveRef.current = false;
     const requestId = ++styleRequestRef.current;
+    styleTransitionRef.current = true;
+    if (containerRef.current) containerRef.current.dataset.activeBasemap = "loading";
+    callbacksRef.current.onMapSession(null);
     onMapState("loading");
     void loadBasemapStyle(basemap, {baseColor: themeBaseColor, contrast: themeContrast})
       .then((style) => {
-        if (requestId === styleRequestRef.current && mapRef.current) mapRef.current.setStyle(style);
+        if (requestId === styleRequestRef.current && mapRef.current) mapRef.current.setStyle(style, {diff: false});
       })
       .catch(() => {
         if (requestId === styleRequestRef.current && mapRef.current) {
           fallbackActiveRef.current = true;
-          mapRef.current.setStyle(fallbackStyle());
+          mapRef.current.setStyle(fallbackStyle(), {diff: false});
           onMapState("fallback");
         }
       });
@@ -351,7 +416,7 @@ export function GlobeMap({
       aria-label="Interactive rotating 3D Earth map"
       data-layer="globe-map"
     >
-      <div ref={containerRef} className="globe-map-host"/>
+      <div ref={containerRef} className="globe-map-host" data-active-basemap="loading"/>
       {children}
     </div>
   );

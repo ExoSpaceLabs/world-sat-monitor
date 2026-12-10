@@ -152,11 +152,24 @@ class BrowserSmokeTests(unittest.TestCase):
         ), "MapLibre WebGL2 rendering canvas is missing")
         return canvas
 
-    def _settings(self):
-        trigger = self.page.get_by_role("button", name="Open map settings")
-        trigger.click()
+    def _settings(self, tab="MAP"):
+        trigger = self.page.get_by_role("button", name="Open settings", exact=True)
+        if trigger.get_attribute("aria-expanded") != "true":
+            trigger.click()
         expect(trigger).to_have_attribute("aria-expanded", "true")
-        panel = self.page.get_by_label("Map settings", exact=True)
+        shell = self.page.get_by_label("Application settings", exact=True)
+        shell.get_by_role("tab", name=tab, exact=True).click()
+        panel = self.page.get_by_label({"MAP":"Map settings", "ORBITAL":"Object settings", "GROUND STATIONS":"Ground station settings"}[tab], exact=True)
+        expect(panel).to_be_visible()
+        return panel
+
+    def _gs_manager(self):
+        trigger = self.page.get_by_role("button", name="Open object manager")
+        if trigger.get_attribute("aria-expanded") != "true":
+            trigger.click()
+        manager = self.page.get_by_label("Object management")
+        manager.get_by_role("tab", name="GROUND STATIONS", exact=True).click()
+        panel = self.page.get_by_label("Ground station management", exact=True)
         expect(panel).to_be_visible()
         return panel
 
@@ -169,12 +182,12 @@ class BrowserSmokeTests(unittest.TestCase):
     def test_ui_001_browser_boot_and_panel_clicks(self):
         canvas = self._open()
         self.assertGreater(canvas.bounding_box()["width"], 400)
-        expect(self.page.get_by_role("button", name="Open map settings")).to_be_visible()
+        expect(self.page.get_by_role("button", name="Open settings", exact=True)).to_be_visible()
         self._capture_globe("initial")
         panel = self._settings()
-        panel.get_by_role("button", name="Close map settings").click()
+        self.page.get_by_label("Application settings").get_by_role("button", name="Close settings").click()
         expect(panel).to_have_count(0)
-        expect(self.page.get_by_role("button", name="Open map settings")).to_have_attribute(
+        expect(self.page.get_by_role("button", name="Open settings", exact=True)).to_have_attribute(
             "aria-expanded", "false"
         )
 
@@ -367,8 +380,7 @@ class BrowserSmokeTests(unittest.TestCase):
 
     def test_ui_009_orbit_controls_persist_after_reload(self):
         self._open()
-        self.page.get_by_role("button", name="Open orbital settings").click()
-        settings = self.page.get_by_label("Object settings")
+        settings = self._settings("ORBITAL")
         draw_path = settings.get_by_role("switch", name=re.compile("DRAW ORBIT PATH"))
         expect(draw_path).to_have_attribute("aria-checked", "true")
         draw_path.click()
@@ -380,8 +392,7 @@ class BrowserSmokeTests(unittest.TestCase):
 
         self.page.reload(wait_until="domcontentloaded")
         expect(self.page.locator("footer")).to_contain_text("API ONLINE", timeout=45000)
-        self.page.get_by_role("button", name="Open orbital settings").click()
-        settings = self.page.get_by_label("Object settings")
+        settings = self._settings("ORBITAL")
         draw_path = settings.get_by_role("switch", name=re.compile("DRAW ORBIT PATH"))
         expect(draw_path).to_have_attribute("aria-checked", "false")
         draw_path.click()
@@ -428,12 +439,10 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertLessEqual(scroll_width, width + 2,
                              "Mobile page has horizontal overflow")
         for accessible_name, panel_label in (
-            ("Open map settings", "Map settings"),
-            ("Open orbital settings", "Object settings"),
+            ("Open settings", "Application settings"),
             ("Open object manager", "Object management"),
-            ("Open ground stations", "Ground stations"),
         ):
-            button = self.page.get_by_role("button", name=accessible_name)
+            button = self.page.get_by_role("button", name=accessible_name, exact=True)
             expect(button).to_be_visible()
             box = button.bounding_box()
             self.assertIsNotNone(box)
@@ -448,21 +457,16 @@ class BrowserSmokeTests(unittest.TestCase):
             self.assertGreaterEqual(rect["x"], 0, panel_label + " clipped")
             self.assertLessEqual(rect["x"] + rect["width"], width + 1,
                                  panel_label + " clipped")
-            if panel_label == "Map settings":
-                panel.get_by_role("button", name="Close map settings").click()
-            elif panel_label == "Object settings":
-                panel.get_by_role("button", name="Close settings").click()
-            elif panel_label == "Ground stations":
-                panel.get_by_role("button", name="Close ground stations").click()
-            else:
-                panel.get_by_role("button", name="Close manager").click()
+            for tab in (("MAP","ORBITAL","GROUND STATIONS") if panel_label=="Application settings" else ("SINGLE","GROUPED","GROUND STATIONS")):
+                panel.get_by_role("tab",name=tab,exact=True).click()
+                expect(panel.get_by_role("tab",name=tab,exact=True)).to_have_attribute("aria-selected","true")
+            panel.get_by_role("button",name="Close settings" if panel_label=="Application settings" else "Close manager").click()
             expect(panel).to_have_count(0)
 
     def test_ui_013_ground_station_management_and_rendering(self):
         self._open()
         name = "QA-GS-" + uuid.uuid4().hex[:8]
-        self.page.get_by_role("button", name="Open ground stations").click()
-        panel = self.page.get_by_label("Ground stations", exact=True)
+        panel = self._gs_manager()
         expect(panel).to_be_visible()
         panel.get_by_role("textbox", name="Station name", exact=True).fill(name)
         panel.get_by_label("Latitude (°)", exact=True).fill("0")
@@ -473,12 +477,14 @@ class BrowserSmokeTests(unittest.TestCase):
         marker = self.page.locator(f".ground-station-marker[data-station-id='{station['id']}']")
         try:
             expect(marker).to_have_count(0)
+            panel = self._settings("GROUND STATIONS")
             panel.get_by_label("Station markers", exact=True).check()
             expect(marker).to_have_count(1)
             expect(marker.locator(".ground-station-name")).to_have_text(name)
             panel.get_by_label("Station names", exact=True).uncheck()
             expect(marker.locator(".ground-station-name")).to_have_count(0)
             station_url = BASE_URL + f"/api/v1/ground-stations/{station['id']}"
+            panel = self._gs_manager()
             panel.get_by_role("button", name="Disable " + name, exact=True).click()
             expect(panel.get_by_role("button", name="Enable " + name, exact=True)).to_be_visible()
             expect(marker).to_have_count(0)
@@ -487,27 +493,32 @@ class BrowserSmokeTests(unittest.TestCase):
             expect(marker).to_have_count(1)
             self.assertTrue(self.context.request.get(station_url).json()["enabled"])
             # Global visibility changes must not deactivate a station.
+            panel = self._settings("GROUND STATIONS")
             panel.get_by_label("Station markers", exact=True).uncheck()
             expect(marker).to_have_count(0)
             self.assertTrue(self.context.request.get(station_url).json()["enabled"])
             panel.get_by_label("Station markers", exact=True).check()
             expect(marker).to_have_count(1)
             # Operational toggle must not overwrite an open edit draft.
+            panel = self._gs_manager()
             panel.get_by_role("button", name="Edit " + name).click()
-            panel.get_by_label("Minimum elevation (°)", exact=True).fill("15")
+            elevation = panel.get_by_role("slider", name="Minimum elevation (°)", exact=True)
+            expect(elevation).to_have_value("10")
+            elevation.press("ArrowRight")
+            expect(elevation).to_have_value("10.1")
             panel.get_by_role("button", name="Disable " + name, exact=True).click()
             expect(marker).to_have_count(0)
             panel.get_by_role("button", name="SAVE STATION").click()
             expect(panel.get_by_role("button", name="ADD STATION", exact=True)).to_be_visible()
             self.assertFalse(self.context.request.get(station_url).json()["enabled"])
-            self.assertEqual(self.context.request.get(station_url).json()["min_elevation_deg"], 15)
+            self.assertAlmostEqual(self.context.request.get(station_url).json()["min_elevation_deg"], 10.1)
             expect(self.page.locator("footer")).to_contain_text("SETTINGS SAVED", timeout=15000)
             self.page.reload(wait_until="domcontentloaded")
             expect(self.page.locator("footer")).to_contain_text("API ONLINE", timeout=45000)
-            self.page.get_by_role("button", name="Open ground stations").click()
-            panel = self.page.get_by_label("Ground stations", exact=True)
+            panel = self._settings("GROUND STATIONS")
             expect(panel.get_by_label("Station markers", exact=True)).to_be_checked()
             expect(panel.get_by_label("Station names", exact=True)).not_to_be_checked()
+            panel = self._gs_manager()
             expect(panel.get_by_role("button", name="Enable " + name, exact=True)).to_be_visible()
             expect(marker).to_have_count(0)
             panel.get_by_role("button", name="Enable " + name, exact=True).click()
@@ -517,3 +528,192 @@ class BrowserSmokeTests(unittest.TestCase):
             expect(panel.get_by_role("button", name="Edit " + name)).to_have_count(0)
         finally:
             self.context.request.delete(BASE_URL + f"/api/v1/ground-stations/{station['id']}")
+
+    def test_ui_014_ground_station_cones_render_and_persist(self):
+        self._open()
+        name = "QA-CONE-" + uuid.uuid4().hex[:8]
+        station = self.context.request.post(BASE_URL + "/api/v1/ground-stations", data={
+            "name": name, "latitude_deg": 18, "longitude_deg": 13,
+            "altitude_m": 0, "min_elevation_deg": 30, "enabled": True,
+        })
+        self.assertEqual(station.status, 201)
+        station = station.json()
+        status = self.page.locator("[data-layer='ground-station-cones']")
+        try:
+            panel = self._gs_manager()
+            expect(panel.get_by_role("button", name="Disable " + name, exact=True)).to_be_visible()
+            panel.get_by_role("button", name="Edit " + name).click()
+            mode=panel.get_by_label("Nominal range mode",exact=True)
+            expect(mode).to_have_value("unlimited")
+            mode.select_option("custom")
+            slider = panel.get_by_role("slider", name="Maximum slant range (km)", exact=True)
+            slider.press("End")
+            panel.get_by_role("button", name="SAVE STATION").click()
+            expect(panel.get_by_role("button", name="ADD STATION", exact=True)).to_be_visible()
+            panel = self._settings("GROUND STATIONS")
+            self.page.wait_for_timeout(350)
+            before = self._capture_globe("cone-off")
+            expect(panel.get_by_text("Turning off station markers also hides station names. Visibility volumes remain independently controlled and may still be visible without markers or names.", exact=True)).to_be_visible()
+            panel.get_by_label("Visibility cones", exact=True).check()
+            expect(status).to_have_attribute("data-ready", "true", timeout=20000)
+            expect(status).not_to_have_attribute("data-vertices", "0")
+            self.page.wait_for_timeout(350)
+            after = self._capture_globe("cone-on")
+            self.assertGreater(pixel_difference(before, after), 0.015,
+                               "Enabled cone did not change actual globe pixels")
+            station_url = BASE_URL + "/api/v1/ground-stations/" + str(station["id"])
+            self.assertTrue(self.context.request.get(station_url).json()["enabled"])
+            closed_vertices=int(status.get_attribute("data-vertices"))
+            panel=self._gs_manager()
+            panel.get_by_role("button",name="Edit "+name).click()
+            panel.get_by_label("Nominal range mode",exact=True).select_option("unlimited")
+            expect(status).not_to_have_attribute("data-vertices",str(closed_vertices))
+            self.assertEqual(self.context.request.get(station_url).json()["max_range_km"],5000)
+            panel.get_by_role("button",name="CANCEL EDIT").click()
+            expect(status).to_have_attribute("data-vertices",str(closed_vertices))
+            panel=self._gs_manager()
+            panel.get_by_role("button",name="Edit "+name).click()
+            panel.get_by_label("Custom range (km)",exact=True).fill("35786")
+            panel.get_by_role("button",name="SAVE STATION").click()
+            expect(panel.get_by_role("button",name="ADD STATION",exact=True)).to_be_visible()
+            self.assertEqual(self.context.request.get(station_url).json()["max_range_km"],35786)
+            panel=self._settings("GROUND STATIONS")
+            extent=panel.get_by_role("slider",name="Visibility rendering distance",exact=True)
+            expect(extent).to_have_value("5000")
+            extent.press("End")
+            expect(extent).to_have_value("10000")
+            self.assertEqual(self.context.request.get(station_url).json()["max_range_km"],35786)
+            # A hidden volume must not alter operational activation.
+            panel.get_by_label("Show volume for " + name, exact=True).uncheck()
+            expect(status).to_have_attribute("data-vertices", "0")
+            self.assertTrue(self.context.request.get(station_url).json()["enabled"])
+            panel.get_by_label("Show volume for " + name, exact=True).check()
+            expect(status).not_to_have_attribute("data-vertices", "0")
+            opacity=panel.get_by_role("slider",name="Volume opacity",exact=True)
+            opacity.press("Home")
+            opacity.press("ArrowRight")
+            expect(opacity).to_have_value("0.05")
+            expect(self.page.locator("footer")).to_contain_text("SETTINGS SAVED", timeout=15000)
+            panel=self._settings("MAP")
+            panel.get_by_role("button",name="RESET MAP SETTINGS",exact=True).click()
+            panel=self._settings("GROUND STATIONS")
+            expect(panel.get_by_label("Visibility cones",exact=True)).to_be_checked()
+            expect(panel.get_by_role("slider",name="Volume opacity",exact=True)).to_have_value("0.05")
+            expect(panel.get_by_role("slider",name="Visibility rendering distance",exact=True)).to_have_value("10000")
+            panel.get_by_role("slider",name="Volume opacity",exact=True).press("End")
+            # Preview 90° degenerates to a zenith ray; cancel restores full geometry.
+            panel = self._gs_manager()
+            panel.get_by_role("button", name="Edit " + name).click()
+            elevation = panel.get_by_role("slider", name="Minimum elevation (°)", exact=True)
+            expect(elevation).to_have_value("30")
+            elevation.press("End")
+            expect(elevation).to_have_value("90")
+            expect(status).to_have_attribute("data-vertices", "16")
+            self.assertEqual(self.context.request.get(station_url).json()["min_elevation_deg"], 30)
+            panel.get_by_role("button", name="CANCEL EDIT").click()
+            expect(status).not_to_have_attribute("data-vertices", "16")
+            expect(status).not_to_have_attribute("data-vertices", "0")
+            panel.get_by_role("button", name="Edit " + name).click()
+            elevation = panel.get_by_role("slider", name="Minimum elevation (°)", exact=True)
+            elevation.press("End")
+            panel.get_by_role("button", name="SAVE STATION").click()
+            expect(panel.get_by_role("button", name="ADD STATION", exact=True)).to_be_visible()
+            self.assertEqual(self.context.request.get(station_url).json()["min_elevation_deg"], 90)
+            self.assertEqual(self.context.request.get(station_url).json()["max_range_km"], 35786)
+            expect(status).to_have_attribute("data-vertices", "16")
+            panel.get_by_role("button", name="Disable " + name, exact=True).click()
+            expect(status).to_have_attribute("data-vertices", "0")
+            panel.get_by_role("button", name="Enable " + name, exact=True).click()
+            expect(status).not_to_have_attribute("data-vertices", "0")
+            panel = self._settings("GROUND STATIONS")
+            panel.get_by_label("Show volume for " + name, exact=True).uncheck()
+            expect(status).to_have_attribute("data-vertices", "0")
+            expect(self.page.locator("footer")).to_contain_text("SETTINGS SAVED", timeout=15000)
+            self.page.reload(wait_until="domcontentloaded")
+            expect(self.page.locator("footer")).to_contain_text("API ONLINE", timeout=45000)
+            panel = self._settings("GROUND STATIONS")
+            expect(panel.get_by_label("Visibility cones", exact=True)).to_be_checked()
+            expect(panel.get_by_label("Show volume for " + name, exact=True)).not_to_be_checked()
+            expect(status).to_have_attribute("data-vertices", "0")
+            panel.get_by_label("Show volume for " + name, exact=True).check()
+            expect(status).not_to_have_attribute("data-vertices", "0")
+            panel = self._gs_manager()
+            panel.get_by_role("button", name="Edit " + name).click()
+            expect(panel.get_by_label("Custom range (km)",exact=True)).to_have_value("35786")
+            panel.get_by_label("Nominal range mode",exact=True).select_option("unlimited")
+            panel.get_by_role("button",name="SAVE STATION").click()
+            expect(panel.get_by_role("button",name="ADD STATION",exact=True)).to_be_visible()
+            self.assertIsNone(self.context.request.get(station_url).json()["max_range_km"])
+            expect(status).to_have_attribute("data-ready", "true", timeout=20000)
+            panel = self._settings("GROUND STATIONS")
+            panel.get_by_label("Visibility cones", exact=True).uncheck()
+            expect(status).to_have_attribute("data-vertices", "0")
+        finally:
+            self.context.request.delete(BASE_URL + "/api/v1/ground-stations/" + str(station["id"]))
+
+    def test_ui_015_street_with_mixed_visibility_volumes_and_restart(self):
+        self._open()
+        stations=[]
+        try:
+            for index, (lat, lon, nominal) in enumerate([(18,13,1000),(38,30,35786),(65,-10,None)]):
+                response=self.context.request.post(BASE_URL+"/api/v1/ground-stations",data={
+                    "name":"QA-STREET-"+str(index)+"-"+uuid.uuid4().hex[:8],
+                    "latitude_deg":lat,"longitude_deg":lon,"altitude_m":0,
+                    "min_elevation_deg":5,"max_range_km":nominal,"enabled":True})
+                self.assertEqual(response.status,201)
+                stations.append(response.json())
+            panel=self._settings("GROUND STATIONS")
+            panel.get_by_role("slider",name="Visibility rendering distance",exact=True).press("End")
+            panel.get_by_label("Station markers",exact=True).check()
+            panel.get_by_label("Visibility cones",exact=True).check()
+            status=self.page.locator("[data-layer='ground-station-cones']")
+            expect(status).to_have_attribute("data-ready","true",timeout=30000)
+            expect(status).not_to_have_attribute("data-vertices","0")
+            panel=self._settings("MAP")
+            with self.page.expect_response(lambda r:"tile.openstreetmap.org" in r.url and r.status==200,timeout=30000):
+                panel.get_by_role("button",name="STREET",exact=True).click()
+            expect(self.page.locator("footer")).to_contain_text("MAP READY",timeout=30000)
+            expect(status).to_have_attribute("data-ready","true",timeout=30000)
+            expect(status).not_to_have_attribute("data-vertices","0")
+            host=self.page.locator(".globe-map-host")
+            expect(host).to_have_attribute("data-active-basemap","street")
+            self._capture_globe("street-mixed-volumes")
+            expect(self.page.locator("footer")).to_contain_text("SETTINGS SAVED",timeout=15000)
+            saved=self.context.request.get(BASE_URL+"/api/v1/settings").json()
+            self.assertEqual(saved["map"]["basemap"],"street")
+            self.assertTrue(saved["map"]["ground_station_cones_visible"])
+            # Hold settings briefly to expose startup ordering races. Assert that
+            # the real Street tile source is used after navigation, not just UI state.
+            def delayed_settings(route):
+                import time
+                response=route.fetch()
+                time.sleep(0.5)
+                route.fulfill(response=response)
+            settings_url=BASE_URL+"/api/v1/settings"
+            self.page.route(settings_url,delayed_settings)
+            try:
+                with self.page.expect_response(lambda r:"tile.openstreetmap.org" in r.url and r.status==200,timeout=45000):
+                    self.page.reload(wait_until="domcontentloaded")
+                expect(host).to_have_attribute("data-active-basemap","street",timeout=45000)
+                expect(self.page.locator("footer")).to_contain_text("MAP READY",timeout=45000)
+            finally:
+                self.page.unroute(settings_url,delayed_settings)
+            expect(status).to_have_attribute("data-ready","true",timeout=30000)
+            expect(status).not_to_have_attribute("data-vertices","0")
+            panel=self._settings("MAP")
+            expect(panel.get_by_role("button",name="STREET",exact=True)).to_have_attribute("aria-pressed","true")
+            self._capture_globe("street-restored-mixed-volumes")
+            panel.get_by_role("button",name="THEMED",exact=True).click()
+            expect(host).to_have_attribute("data-active-basemap","dark",timeout=30000)
+            expect(self.page.locator("footer")).to_contain_text("MAP READY",timeout=30000)
+            expect(status).to_have_attribute("data-ready","true",timeout=30000)
+            panel=self._settings("GROUND STATIONS")
+            panel.get_by_role("button",name="RESET GROUND STATION SETTINGS",exact=True).click()
+            expect(status).to_have_attribute("data-vertices","0")
+            expect(panel.get_by_role("slider",name="Visibility rendering distance",exact=True)).to_have_value("5000")
+            for station in stations:
+                current=self.context.request.get(BASE_URL+"/api/v1/ground-stations/"+str(station["id"])).json()
+                self.assertEqual(current["max_range_km"],station["max_range_km"])
+        finally:
+            for station in stations:
+                self.context.request.delete(BASE_URL+"/api/v1/ground-stations/"+str(station["id"]))

@@ -177,7 +177,9 @@ test("display lists stay simple while details and management are separated", asy
   assert.match(monitor, />GROUP</);
   assert.match(monitor, />DETAILS</);
   assert.match(monitor, />MANAGER</);
-  assert.match(monitor, />ORBITAL SETTINGS</);
+  assert.match(monitor, />SETTINGS</);
+  const settingsShell = await readFile(new URL("../app/components/settings/SettingsPanel.tsx", import.meta.url), "utf8");
+  assert.match(settingsShell, /"orbital","ORBITAL"/);
   assert.match(monitor, /<DetailsPanel/);
   assert.match(monitor, /<SatelliteManager/);
 });

@@ -20,7 +20,6 @@ type MapSettingsPanelProps = {
   onTimeReset: () => void;
   onTimeScaleChange: (scale: number) => void;
   onReset: () => void;
-  onClose: () => void;
 };
 
 export function MapSettingsPanel({
@@ -36,18 +35,13 @@ export function MapSettingsPanel({
   onTimeReset,
   onTimeScaleChange,
   onReset,
-  onClose,
 }: MapSettingsPanelProps) {
   const safeBaseColor = /^#[0-9a-f]{6}$/i.test(themeBaseColor ?? "")
     ? themeBaseColor
     : DEFAULT_THEMED_MAP_STYLE.baseColor;
 
   return (
-    <aside className="settings-panel" aria-label="Map settings">
-      <div className="settings-head">
-        <div><small>DISPLAY CONTROL</small><h2>MAP SETTINGS</h2></div>
-        <button onClick={onClose} aria-label="Close map settings">×</button>
-      </div>
+    <div className="settings-tab-content" role="region" aria-label="Map settings">
       <section>
         <h3>BASEMAP</h3>
         <div className="basemap-options">
@@ -136,6 +130,6 @@ export function MapSettingsPanel({
         <b>{(ROTATION_DEGREES_PER_SECOND * timeScale).toFixed(4)}°/S · CAMERA LOCK Z{AUTO_ROTATION_MAX_ZOOM}</b>
       </div>
       <button className="settings-reset" onClick={onReset}>RESET MAP SETTINGS</button>
-    </aside>
+    </div>
   );
 }

@@ -40,6 +40,8 @@ CREATE TABLE IF NOT EXISTS sites_ground_stations (
   longitude_deg REAL NOT NULL CHECK (longitude_deg BETWEEN -180 AND 180),
   altitude_m REAL NOT NULL CHECK (altitude_m BETWEEN -1000 AND 100000),
   min_elevation_deg REAL NOT NULL CHECK (min_elevation_deg BETWEEN 0 AND 90),
+  max_range_km INTEGER NOT NULL DEFAULT 1000 CHECK (max_range_km BETWEEN 100 AND 5000),
+  nominal_range_km INTEGER CHECK (nominal_range_km > 0 AND nominal_range_km <= 9007199254740991),
   enabled INTEGER NOT NULL CHECK (enabled IN (0,1)),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL

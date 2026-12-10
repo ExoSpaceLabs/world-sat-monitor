@@ -25,7 +25,7 @@ type MutableStyleLayer = {
 };
 
 async function loadOpenFreeMapDarkStyle(): Promise<StyleSpecification> {
-  const response = await fetch(OPENFREEMAP_DARK_STYLE_URL);
+  const response = await fetch(OPENFREEMAP_DARK_STYLE_URL, {signal: AbortSignal.timeout(10000)});
   if (!response.ok) throw new Error(`OpenFreeMap dark style unavailable (${response.status})`);
   const style = await response.json() as StyleSpecification;
   style.projection = {type: "globe"};
