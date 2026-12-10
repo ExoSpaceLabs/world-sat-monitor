@@ -70,3 +70,42 @@ per-station volume choices, opacity and independent Map reset.
 
 Ground-station display note: hiding station markers also hides their labels;
 visibility volumes remain independently controlled and can remain visible.
+
+Optional range (#59): station max_range_km is null (no configured nominal
+slant-range restriction) or a positive integer in km, bounded only by JSON safe
+integer representation. New stations default to null. Existing explicit finite
+values are retained; legacy GS-01/02 records retain the previous 1000 km migration
+default. The Manager offers Unlimited/Custom plus slider and numeric input.
+Rendering extent is a separate Settings preference (500–10000 km, default 5000).
+A sector closes only when its configured range is within that extent. Otherwise
+only the elevation boundary surface is drawn, fading to zero with no terminal cap
+or rim. The 90 degree mask is a fading zenith ray. D1 retains the old range column
+internally and atomically copies it to a new nullable nominal_range_km column;
+the public API continues to use max_range_km. No RF availability is implied.
+
+Native Street freeze reported during optional-range acceptance (13/15 checks
+passed, Street and subsequent reset not accepted). Recovery: close affected
+browser tab, GET /api/v1/settings, preserve the payload and PUT it back with
+map.basemap="dark" and map.ground_station_cones_visible=false. Never remove
+Compose volumes to recover display settings. Basemap style replacement now
+invalidates custom-layer sessions, uses a complete style replacement rather
+than style diff, pauses camera rotation while transitioning, and reconciles
+settings loaded during initial map construction. Cone shader avoids repeated
+uniform lookups and repeated render exceptions. Browser regression combines
+closed, long-range and unlimited sectors on Street, reload and reset. Exact
+native cause remains unconfirmed; fixture tiles/software WebGL are not native
+GPU or live tile-provider qualification.
+
+Native follow-up: Street contrast and station reset passed; reload displayed
+Themed while the Settings selection remained Street. Map construction now
+waits for the initial settings request (including failure/default handling).
+The globe host exposes the installed basemap derived from actual map sources.
+The mixed-sector regression delays settings hydration, verifies persisted
+Street/volume preferences, requires a Street tile response after reload, and
+checks the installed source and restored cone readiness before switching back.
+
+SSR compatibility correction: retain the GlobeMap shell in initial HTML;
+wait for settingsReady inside the MapLibre construction effect instead of
+conditionally mounting the entire component. Synchronize desired preferences
+before initialization. The existing SSR regression remains intact and now
+checks the loading-state host without a prematurely created WebGL canvas.

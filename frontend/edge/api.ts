@@ -37,6 +37,17 @@ async function init(db: DB) {
       try{await db.prepare("ALTER TABLE sites_ground_stations ADD COLUMN max_range_km INTEGER NOT NULL DEFAULT 1000 CHECK (max_range_km BETWEEN 100 AND 5000)").run();}
       catch(reason){if(!await hasRange())throw reason;}
     }
+    // SQLite cannot remove the old CHECK/NOT NULL in place. Add the nullable
+    // canonical column and copy existing explicit values in a single D1 batch.
+    // The old column remains a compatibility artifact, not an API field.
+    const hasNominal=async()=> (await db.prepare("PRAGMA table_info(sites_ground_stations)").all<Row>()).results.some(column=>column.name==="nominal_range_km");
+    if(!await hasNominal()){
+      try{await db.batch([
+        db.prepare("ALTER TABLE sites_ground_stations ADD COLUMN nominal_range_km INTEGER CHECK (nominal_range_km > 0 AND nominal_range_km <= 9007199254740991)"),
+        db.prepare("UPDATE sites_ground_stations SET nominal_range_km=max_range_km")
+      ]);}
+      catch(reason){if(!await hasNominal())throw reason;}
+    }
   }).catch((reason: unknown) => {
     initialized = null;
     throw reason;
@@ -357,15 +368,15 @@ function groundStationInput(data: Row) {
   const enabled = data.enabled === undefined ? true : data.enabled;
   if (typeof enabled !== "boolean") return error(422,"enabled must be boolean");
   const longitude = number("longitude_deg",-180,180);
-  const maxRange=number("max_range_km",100,5000,1000);
-  if(!Number.isInteger(maxRange))return error(422,"max_range_km must be an integer");
+  const maxRange=data.max_range_km===null||data.max_range_km===undefined?null:number("max_range_km",1,Number.MAX_SAFE_INTEGER);
+  if(maxRange!==null&&!Number.isSafeInteger(maxRange))return error(422,"max_range_km must be a positive safe integer or null");
   return [name,number("latitude_deg",-90,90),longitude===180?-180:longitude,
     number("altitude_m",-1000,100000),number("min_elevation_deg",0,90,10),maxRange,enabled?1:0];
 }
 function groundStationPayload(row: Row) {
-  const {visitor_id: _owner, ...record} = row;
-  void _owner;
-  return {...record,enabled:Boolean(record.enabled)};
+  const {visitor_id: _owner, max_range_km: _legacy, nominal_range_km, ...record} = row;
+  void _owner;void _legacy;
+  return {...record,max_range_km:nominal_range_km,enabled:Boolean(record.enabled)};
 }
 async function handle(ctx: Context): Promise<Response> {
   const {db,visitor,request} = ctx, url = new URL(request.url), method = request.method;
@@ -388,7 +399,7 @@ async function handle(ctx: Context): Promise<Response> {
     if (!id && method === "POST") {
       const values = groundStationInput(await body(ctx)), now = iso();
       // Guard the guest cap within the same SQL statement as the insert.
-      const created = await one(db,`INSERT INTO sites_ground_stations(visitor_id,name,latitude_deg,longitude_deg,altitude_m,min_elevation_deg,max_range_km,enabled,created_at,updated_at)
+      const created = await one(db,`INSERT INTO sites_ground_stations(visitor_id,name,latitude_deg,longitude_deg,altitude_m,min_elevation_deg,nominal_range_km,enabled,created_at,updated_at)
         SELECT ?,?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM sites_ground_stations WHERE visitor_id=?)<200 RETURNING *`,
         visitor,...values,now,now,visitor);
       if (!created) return error(429,"Demo ground station limit reached");
@@ -401,7 +412,7 @@ async function handle(ctx: Context): Promise<Response> {
     }
     if (id && method === "PUT") {
       const values = groundStationInput(await body(ctx));
-      const record = await one(db,`UPDATE sites_ground_stations SET name=?,latitude_deg=?,longitude_deg=?,altitude_m=?,min_elevation_deg=?,max_range_km=?,enabled=?,updated_at=?
+      const record = await one(db,`UPDATE sites_ground_stations SET name=?,latitude_deg=?,longitude_deg=?,altitude_m=?,min_elevation_deg=?,nominal_range_km=?,enabled=?,updated_at=?
         WHERE id=? AND visitor_id=? RETURNING *`,...values,iso(),id,visitor);
       return record ? response(groundStationPayload(record)) : error(404,"Ground station not found");
     }

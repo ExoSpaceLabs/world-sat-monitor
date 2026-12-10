@@ -16,7 +16,8 @@ class GroundStationInput(BaseModel):
     longitude_deg: float = Field(ge=-180, le=180, strict=True)
     altitude_m: float = Field(ge=-1000, le=100000, strict=True)
     min_elevation_deg: float = Field(default=10, ge=0, le=90, strict=True)
-    max_range_km: int = Field(default=1000, ge=100, le=5000, strict=True)
+    # Safe integer bound is a serialization limit, not a physical range limit.
+    max_range_km: int | None = Field(default=None, gt=0, le=9007199254740991, strict=True)
     enabled: bool = Field(default=True, strict=True)
 
     @field_validator("longitude_deg")

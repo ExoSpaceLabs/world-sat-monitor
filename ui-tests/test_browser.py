@@ -543,6 +543,9 @@ class BrowserSmokeTests(unittest.TestCase):
             panel = self._gs_manager()
             expect(panel.get_by_role("button", name="Disable " + name, exact=True)).to_be_visible()
             panel.get_by_role("button", name="Edit " + name).click()
+            mode=panel.get_by_label("Nominal range mode",exact=True)
+            expect(mode).to_have_value("unlimited")
+            mode.select_option("custom")
             slider = panel.get_by_role("slider", name="Maximum slant range (km)", exact=True)
             slider.press("End")
             panel.get_by_role("button", name="SAVE STATION").click()
@@ -560,6 +563,26 @@ class BrowserSmokeTests(unittest.TestCase):
                                "Enabled cone did not change actual globe pixels")
             station_url = BASE_URL + "/api/v1/ground-stations/" + str(station["id"])
             self.assertTrue(self.context.request.get(station_url).json()["enabled"])
+            closed_vertices=int(status.get_attribute("data-vertices"))
+            panel=self._gs_manager()
+            panel.get_by_role("button",name="Edit "+name).click()
+            panel.get_by_label("Nominal range mode",exact=True).select_option("unlimited")
+            expect(status).not_to_have_attribute("data-vertices",str(closed_vertices))
+            self.assertEqual(self.context.request.get(station_url).json()["max_range_km"],5000)
+            panel.get_by_role("button",name="CANCEL EDIT").click()
+            expect(status).to_have_attribute("data-vertices",str(closed_vertices))
+            panel=self._gs_manager()
+            panel.get_by_role("button",name="Edit "+name).click()
+            panel.get_by_label("Custom range (km)",exact=True).fill("35786")
+            panel.get_by_role("button",name="SAVE STATION").click()
+            expect(panel.get_by_role("button",name="ADD STATION",exact=True)).to_be_visible()
+            self.assertEqual(self.context.request.get(station_url).json()["max_range_km"],35786)
+            panel=self._settings("GROUND STATIONS")
+            extent=panel.get_by_role("slider",name="Visibility rendering distance",exact=True)
+            expect(extent).to_have_value("5000")
+            extent.press("End")
+            expect(extent).to_have_value("10000")
+            self.assertEqual(self.context.request.get(station_url).json()["max_range_km"],35786)
             # A hidden volume must not alter operational activation.
             panel.get_by_label("Show volume for " + name, exact=True).uncheck()
             expect(status).to_have_attribute("data-vertices", "0")
@@ -576,6 +599,7 @@ class BrowserSmokeTests(unittest.TestCase):
             panel=self._settings("GROUND STATIONS")
             expect(panel.get_by_label("Visibility cones",exact=True)).to_be_checked()
             expect(panel.get_by_role("slider",name="Volume opacity",exact=True)).to_have_value("0.05")
+            expect(panel.get_by_role("slider",name="Visibility rendering distance",exact=True)).to_have_value("10000")
             panel.get_by_role("slider",name="Volume opacity",exact=True).press("End")
             # Preview 90° degenerates to a zenith ray; cancel restores full geometry.
             panel = self._gs_manager()
@@ -595,7 +619,7 @@ class BrowserSmokeTests(unittest.TestCase):
             panel.get_by_role("button", name="SAVE STATION").click()
             expect(panel.get_by_role("button", name="ADD STATION", exact=True)).to_be_visible()
             self.assertEqual(self.context.request.get(station_url).json()["min_elevation_deg"], 90)
-            self.assertEqual(self.context.request.get(station_url).json()["max_range_km"], 5000)
+            self.assertEqual(self.context.request.get(station_url).json()["max_range_km"], 35786)
             expect(status).to_have_attribute("data-vertices", "16")
             panel.get_by_role("button", name="Disable " + name, exact=True).click()
             expect(status).to_have_attribute("data-vertices", "0")
@@ -615,11 +639,81 @@ class BrowserSmokeTests(unittest.TestCase):
             expect(status).not_to_have_attribute("data-vertices", "0")
             panel = self._gs_manager()
             panel.get_by_role("button", name="Edit " + name).click()
-            expect(panel.get_by_role("slider", name="Maximum slant range (km)", exact=True)).to_have_value("5000")
-            panel.get_by_role("button", name="CANCEL EDIT").click()
+            expect(panel.get_by_label("Custom range (km)",exact=True)).to_have_value("35786")
+            panel.get_by_label("Nominal range mode",exact=True).select_option("unlimited")
+            panel.get_by_role("button",name="SAVE STATION").click()
+            expect(panel.get_by_role("button",name="ADD STATION",exact=True)).to_be_visible()
+            self.assertIsNone(self.context.request.get(station_url).json()["max_range_km"])
             expect(status).to_have_attribute("data-ready", "true", timeout=20000)
             panel = self._settings("GROUND STATIONS")
             panel.get_by_label("Visibility cones", exact=True).uncheck()
             expect(status).to_have_attribute("data-vertices", "0")
         finally:
             self.context.request.delete(BASE_URL + "/api/v1/ground-stations/" + str(station["id"]))
+
+    def test_ui_015_street_with_mixed_visibility_volumes_and_restart(self):
+        self._open()
+        stations=[]
+        try:
+            for index, (lat, lon, nominal) in enumerate([(18,13,1000),(38,30,35786),(65,-10,None)]):
+                response=self.context.request.post(BASE_URL+"/api/v1/ground-stations",data={
+                    "name":"QA-STREET-"+str(index)+"-"+uuid.uuid4().hex[:8],
+                    "latitude_deg":lat,"longitude_deg":lon,"altitude_m":0,
+                    "min_elevation_deg":5,"max_range_km":nominal,"enabled":True})
+                self.assertEqual(response.status,201)
+                stations.append(response.json())
+            panel=self._settings("GROUND STATIONS")
+            panel.get_by_role("slider",name="Visibility rendering distance",exact=True).press("End")
+            panel.get_by_label("Station markers",exact=True).check()
+            panel.get_by_label("Visibility cones",exact=True).check()
+            status=self.page.locator("[data-layer='ground-station-cones']")
+            expect(status).to_have_attribute("data-ready","true",timeout=30000)
+            expect(status).not_to_have_attribute("data-vertices","0")
+            panel=self._settings("MAP")
+            with self.page.expect_response(lambda r:"tile.openstreetmap.org" in r.url and r.status==200,timeout=30000):
+                panel.get_by_role("button",name="STREET",exact=True).click()
+            expect(self.page.locator("footer")).to_contain_text("MAP READY",timeout=30000)
+            expect(status).to_have_attribute("data-ready","true",timeout=30000)
+            expect(status).not_to_have_attribute("data-vertices","0")
+            host=self.page.locator(".globe-map-host")
+            expect(host).to_have_attribute("data-active-basemap","street")
+            self._capture_globe("street-mixed-volumes")
+            expect(self.page.locator("footer")).to_contain_text("SETTINGS SAVED",timeout=15000)
+            saved=self.context.request.get(BASE_URL+"/api/v1/settings").json()
+            self.assertEqual(saved["map"]["basemap"],"street")
+            self.assertTrue(saved["map"]["ground_station_cones_visible"])
+            # Hold settings briefly to expose startup ordering races. Assert that
+            # the real Street tile source is used after navigation, not just UI state.
+            def delayed_settings(route):
+                import time
+                response=route.fetch()
+                time.sleep(0.5)
+                route.fulfill(response=response)
+            settings_url=BASE_URL+"/api/v1/settings"
+            self.page.route(settings_url,delayed_settings)
+            try:
+                with self.page.expect_response(lambda r:"tile.openstreetmap.org" in r.url and r.status==200,timeout=45000):
+                    self.page.reload(wait_until="domcontentloaded")
+                expect(host).to_have_attribute("data-active-basemap","street",timeout=45000)
+                expect(self.page.locator("footer")).to_contain_text("MAP READY",timeout=45000)
+            finally:
+                self.page.unroute(settings_url,delayed_settings)
+            expect(status).to_have_attribute("data-ready","true",timeout=30000)
+            expect(status).not_to_have_attribute("data-vertices","0")
+            panel=self._settings("MAP")
+            expect(panel.get_by_role("button",name="STREET",exact=True)).to_have_attribute("aria-pressed","true")
+            self._capture_globe("street-restored-mixed-volumes")
+            panel.get_by_role("button",name="THEMED",exact=True).click()
+            expect(host).to_have_attribute("data-active-basemap","dark",timeout=30000)
+            expect(self.page.locator("footer")).to_contain_text("MAP READY",timeout=30000)
+            expect(status).to_have_attribute("data-ready","true",timeout=30000)
+            panel=self._settings("GROUND STATIONS")
+            panel.get_by_role("button",name="RESET GROUND STATION SETTINGS",exact=True).click()
+            expect(status).to_have_attribute("data-vertices","0")
+            expect(panel.get_by_role("slider",name="Visibility rendering distance",exact=True)).to_have_value("5000")
+            for station in stations:
+                current=self.context.request.get(BASE_URL+"/api/v1/ground-stations/"+str(station["id"])).json()
+                self.assertEqual(current["max_range_km"],station["max_range_km"])
+        finally:
+            for station in stations:
+                self.context.request.delete(BASE_URL+"/api/v1/ground-stations/"+str(station["id"]))

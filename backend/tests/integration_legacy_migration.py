@@ -100,3 +100,25 @@ assert migrate_legacy_schema() is False
 with connect() as connection:
     assert connection.execute("SELECT max_range_km FROM ground_stations WHERE id=%s", (station_id,)).fetchone()["max_range_km"] == 2700
 print("ground station range migration verified")
+
+# Verify upgrade from the explicitly bounded GS-03 schema and future null values.
+with connect() as connection:
+    connection.execute("ALTER TABLE ground_stations DROP CONSTRAINT ground_stations_max_range_km_check")
+    connection.execute("ALTER TABLE ground_stations ALTER COLUMN max_range_km TYPE INTEGER, ALTER COLUMN max_range_km SET DEFAULT 1000, ALTER COLUMN max_range_km SET NOT NULL")
+    connection.execute("ALTER TABLE ground_stations ADD CONSTRAINT ground_stations_max_range_km_check CHECK (max_range_km BETWEEN 100 AND 5000)")
+    connection.execute("UPDATE ground_stations SET max_range_km=5000 WHERE id=%s", (station_id,))
+    connection.commit()
+assert migrate_legacy_schema() is False
+with connect() as connection:
+    assert connection.execute("SELECT max_range_km FROM ground_stations WHERE id=%s",(station_id,)).fetchone()["max_range_km"] == 5000
+    connection.execute("UPDATE ground_stations SET max_range_km=35786 WHERE id=%s",(station_id,))
+    connection.commit()
+assert migrate_legacy_schema() is False
+with connect() as connection:
+    assert connection.execute("SELECT max_range_km FROM ground_stations WHERE id=%s",(station_id,)).fetchone()["max_range_km"] == 35786
+    connection.execute("UPDATE ground_stations SET max_range_km=NULL WHERE id=%s",(station_id,))
+    connection.commit()
+assert migrate_legacy_schema() is False
+with connect() as connection:
+    assert connection.execute("SELECT max_range_km FROM ground_stations WHERE id=%s",(station_id,)).fetchone()["max_range_km"] is None
+print("optional ground station range migration verified")

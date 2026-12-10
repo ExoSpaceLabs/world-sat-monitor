@@ -50,19 +50,27 @@ uniform float u_outline;
 uniform float u_opacity;
 out vec4 fragColor;
 void main(){
-  vec3 ray=v_world-u_camera;
-  float a=dot(ray,ray), b=2.0*dot(u_camera,ray), c=dot(u_camera,u_camera)-1.0;
-  float d=b*b-4.0*a*c;
-  bool overEarth=u_globe<0.5 || (a>0.0 && d>=0.0 && -b+sqrt(max(d,0.0))>0.0);
-  vec3 color=(u_street>0.5&&overEarth)?vec3(0.025,0.035,0.039):vec3(0.25,0.83,0.97);
-  float alpha=mix(0.025,0.24,pow(clamp(1.0-v_fraction,0.0,1.0),1.4));
-  if(u_outline>0.5)alpha=0.56;
+  vec3 color=vec3(0.25,0.83,0.97);
+  if(u_street>0.5){
+    vec3 ray=v_world-u_camera;
+    float a=dot(ray,ray), b=2.0*dot(u_camera,ray), c=dot(u_camera,u_camera)-1.0;
+    float d=b*b-4.0*a*c;
+    // Equivalent to farRoot > 0, without a per-fragment square root.
+    bool overEarth=u_globe<0.5 || (a>0.0 && d>=0.0 && (b<0.0 || c<0.0));
+    if(overEarth)color=vec3(0.025,0.035,0.039);
+  }
+  float remaining=clamp(1.0-abs(v_fraction),0.0,1.0);
+  float alpha=mix(0.025,0.24,pow(remaining,1.4));
+  if(v_fraction<0.0)alpha*=remaining;
+  if(u_outline>0.5)alpha=0.56*(v_fraction<0.0?remaining:1.0);
   fragColor=vec4(color,alpha*u_opacity);
 }`);
     p=gl.createProgram();if(!p)throw Error("Cannot allocate cone program");
     gl.attachShader(p,vs);gl.attachShader(p,fs);gl.linkProgram(p);
     if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p)??"Cone program failed");
-    const result={p,vertex:gl.getAttribLocation(p,"a_vertex"),fraction:gl.getAttribLocation(p,"a_fraction"),u:(name:string)=>gl.getUniformLocation(p!,name)};
+    const uniforms=new Map<string,WebGLUniformLocation|null>();
+    for(const name of ["u_projection_matrix","u_projection_fallback_matrix","u_projection_tile_mercator_coords","u_projection_clipping_plane","u_projection_transition","u_camera","u_globe","u_street","u_outline","u_opacity"])uniforms.set(name,gl.getUniformLocation(p,name));
+    const result={p,vertex:gl.getAttribLocation(p,"a_vertex"),fraction:gl.getAttribLocation(p,"a_fraction"),u:(name:string)=>uniforms.get(name)??null};
     return result;
   }catch(e){if(p)gl.deleteProgram(p);throw e;}finally{gl.deleteShader(vs);if(fs)gl.deleteShader(fs);}
 }
@@ -97,6 +105,7 @@ class ConeLayer implements CustomLayerInterface{
   private flatSurface:WebGLBuffer|null=null;
   private programs=new Map<string,ReturnType<typeof program>>();
   private dirty=true;
+  private failed=false;
   private signature="";
   constructor(private geometry:Geometry,private report:(status:Report)=>void,private opacity:number){}
   private status(next:Report){const signature=JSON.stringify(next);if(signature!==this.signature){this.signature=signature;this.report(next);}}
@@ -109,7 +118,7 @@ class ConeLayer implements CustomLayerInterface{
     map.triggerRepaint();
   }
   render(gl:WebGL2RenderingContext,args:CustomRenderMethodInput){
-    if(!this.map||!this.vao||!this.globe||!this.flat||!this.globeSurface||!this.flatSurface)return;
+    if(this.failed||gl.isContextLost()||!this.map||!this.vao||!this.globe||!this.flat||!this.globeSurface||!this.flatSurface)return;
     const previous=capture(gl);
     try{
       const key=args.shaderData.variantName;
@@ -124,7 +133,7 @@ class ConeLayer implements CustomLayerInterface{
         this.dirty=false;
       }
       const globe=Boolean(this.map._camera.transform.getClippingPlane());
-      const vertices=(globe?this.geometry.globe:this.geometry.flat).length/3;
+      const vertices=(globe?this.geometry.globe:this.geometry.flat).length/4;
       const surfaceVertices=(globe?this.geometry.globeSurface:this.geometry.flatSurface).length/4;
       gl.enableVertexAttribArray(shader.vertex);
       gl.useProgram(shader.p);
@@ -149,11 +158,12 @@ class ConeLayer implements CustomLayerInterface{
       gl.drawArrays(gl.TRIANGLES,0,surfaceVertices);
       gl.uniform1f(shader.u("u_outline"),1);
       gl.bindBuffer(gl.ARRAY_BUFFER,globe?this.globe:this.flat);
-      gl.vertexAttribPointer(shader.vertex,3,gl.FLOAT,false,0,0);
-      gl.disableVertexAttribArray(shader.fraction);
+      gl.vertexAttribPointer(shader.vertex,3,gl.FLOAT,false,16,0);
+      gl.vertexAttribPointer(shader.fraction,1,gl.FLOAT,false,16,12);
       gl.drawArrays(gl.LINES,0,vertices);
       this.status({ready:true,vertices:vertices+surfaceVertices,error:null});
-    }catch(e){this.status({ready:false,vertices:0,error:e instanceof Error?e.message:String(e)});}
+    }catch(e){this.failed=true;this.status({ready:false,vertices:0,error:e instanceof Error?e.message:String(e)});}
+
     finally{restore(gl,previous);}
   }
   onRemove(_map:MapLibreMap,gl:WebGL2RenderingContext){
@@ -163,11 +173,11 @@ class ConeLayer implements CustomLayerInterface{
     this.programs.clear();this.vao=null;this.globe=null;this.flat=null;this.globeSurface=null;this.flatSurface=null;this.map=null;
   }
 }
-type Props={mapSession:MapSession|null;stations:GroundStation[];visible:boolean;hiddenIds:number[];opacity:number};
-export function GroundStationConeLayer({mapSession,stations,visible,hiddenIds,opacity}:Props){
+type Props={mapSession:MapSession|null;stations:GroundStation[];visible:boolean;hiddenIds:number[];opacity:number;displayKm:number};
+export function GroundStationConeLayer({mapSession,stations,visible,hiddenIds,opacity,displayKm}:Props){
   const [status,setStatus]=useState<Report>(EMPTY);
   const ref=useRef<ConeLayer|null>(null);
-  const geometry=useMemo(()=>visible&&mapSession?buildConeGeometry(selectConeStations(stations,hiddenIds).stations,mapSession.maplibre.EXTENT):null,[visible,mapSession,stations,hiddenIds]);
+  const geometry=useMemo(()=>visible&&mapSession?buildConeGeometry(selectConeStations(stations,hiddenIds).stations,mapSession.maplibre.EXTENT,displayKm):null,[visible,mapSession,stations,hiddenIds,displayKm]);
   const geometryRef=useRef(geometry);
   const opacityRef=useRef(opacity);
   useEffect(()=>{opacityRef.current=opacity;ref.current?.setOpacity(opacity);},[opacity]);
@@ -180,7 +190,7 @@ export function GroundStationConeLayer({mapSession,stations,visible,hiddenIds,op
     ref.current=layer;
     try{if(map.getLayer(layer.id))map.removeLayer(layer.id);map.addLayer(layer);}
     catch(e){const error=e instanceof Error?e.message:String(e);queueMicrotask(()=>{if(active)setStatus({ready:false,vertices:0,error});});}
-    return()=>{active=false;if(map.getLayer(layer.id))map.removeLayer(layer.id);if(ref.current===layer)ref.current=null;};
+    return()=>{active=false;if(ref.current===layer){if(map.getLayer(layer.id))map.removeLayer(layer.id);ref.current=null;}};
   },[visible,mapSession]);
   return <span hidden={!visible||!status.error} className="gs-cone-status" role={visible&&status.error?"alert":undefined} data-layer="ground-station-cones" data-ready={visible&&status.ready?"true":"false"} data-vertices={visible?status.vertices:0}>{visible&&status.error?"Visibility cone rendering failed: "+status.error:null}</span>;
 }
