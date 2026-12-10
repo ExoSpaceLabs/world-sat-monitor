@@ -2,12 +2,13 @@
 import {useState,type FormEvent} from "react";
 import type {GroundStation,GroundStationInput} from "../../domain/ground-station";
 import {deleteGroundStation,saveGroundStation} from "../../services/ground-stations-api";
+import {MAX_RENDERED_CONES,selectConeStations} from "../../domain/ground-station-cone";
 
 type Draft={name:string;latitude_deg:string;longitude_deg:string;altitude_m:string;min_elevation_deg:string;enabled:boolean};
 const emptyDraft=():Draft=>({name:"",latitude_deg:"",longitude_deg:"",altitude_m:"0",min_elevation_deg:"10",enabled:true});
 const fields=[["latitude_deg","Latitude (°)",-90,90],["longitude_deg","Longitude (°)",-180,180],["altitude_m","Ellipsoid height (m)",-1000,100000],["min_elevation_deg","Minimum elevation (°)",0,90]] as const;
-type Props={stations:GroundStation[];visible:boolean;names:boolean;loaded:boolean;loadError:string|null;onVisibility:(value:boolean)=>void;onNames:(value:boolean)=>void;onSaved:(station:GroundStation)=>void;onDeleted:(id:number)=>void;onRefresh:()=>void;onClose:()=>void};
-export function GroundStationPanel({stations,visible,names,loaded,loadError,onVisibility,onNames,onSaved,onDeleted,onRefresh,onClose}:Props){
+type Props={stations:GroundStation[];visible:boolean;names:boolean;cones:boolean;coneRange:number;coneStationId:number|null;onCones:(v:boolean)=>void;onConeRange:(v:number)=>void;onConeStation:(v:number|null)=>void;loaded:boolean;loadError:string|null;onVisibility:(value:boolean)=>void;onNames:(value:boolean)=>void;onSaved:(station:GroundStation)=>void;onDeleted:(id:number)=>void;onRefresh:()=>void;onClose:()=>void};
+export function GroundStationPanel({stations,visible,names,cones,coneRange,coneStationId,onCones,onConeRange,onConeStation,loaded,loadError,onVisibility,onNames,onSaved,onDeleted,onRefresh,onClose}:Props){
   const [draft,setDraft]=useState<Draft>(emptyDraft);
   const [editing,setEditing]=useState<number|undefined>(undefined);
   const [busy,setBusy]=useState(false);
@@ -37,12 +38,16 @@ export function GroundStationPanel({stations,visible,names,loaded,loadError,onVi
     try{await deleteGroundStation(id);onDeleted(id);if(editing===id)reset();setConfirmDelete(null);}
     catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}
   };
+  const coneSelection=selectConeStations(stations,coneStationId);
   return <aside className="settings-panel ground-station-panel" aria-label="Ground stations">
     <div className="settings-head"><div><small>GROUND SEGMENT</small><h2>GROUND STATIONS</h2></div><button aria-label="Close ground stations" onClick={onClose}>×</button></div>
     <section><h3>VISUALIZATION</h3>
       <label className="gs-toggle"><input type="checkbox" checked={visible} onChange={e=>onVisibility(e.target.checked)}/> Station markers</label>
       <label className="gs-toggle"><input type="checkbox" checked={names} onChange={e=>onNames(e.target.checked)}/> Station names</label>
-      <p className="gs-note">Visibility cones and contact lines are planned separately.</p>
+      <label className="gs-toggle"><input type="checkbox" checked={cones} onChange={e=>onCones(e.target.checked)}/> Visibility cones</label>
+      <label className="gs-cone-range">Cone ray range (km) <output>{coneRange} km</output><input aria-label="Cone ray range" type="range" min={100} max={5000} step={100} value={coneRange} onChange={e=>onConeRange(Number(e.target.value))}/></label>
+      <label className="gs-cone-range">Cone stations<select aria-label="Cone stations" value={coneStationId??"all"} onChange={e=>onConeStation(e.target.value==="all"?null:Number(e.target.value))}><option value="all">All enabled stations</option>{stations.filter(s=>s.enabled||s.id===coneStationId).map(s=><option key={s.id} value={s.id}>{s.name}{s.enabled?"":" (disabled)"}</option>)}</select></label>
+      <p className="gs-note">{cones?`${coneSelection.stations.length}/${coneSelection.total} cones · maximum ${MAX_RENDERED_CONES}. `:""}Elevation mask geometry, not an RF antenna beam. Range is illustrative only. Contact lines are planned separately.</p>
     </section>
     <section><h3>STATION MANAGEMENT · {stations.length}</h3>
       {loadError&&<div role="alert">{loadError} <button type="button" onClick={onRefresh}>RETRY</button></div>}

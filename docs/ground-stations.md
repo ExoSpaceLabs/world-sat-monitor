@@ -29,3 +29,16 @@ Station activation is an explicit per-row ENABLE/DISABLE action, persisted immed
 on successful API response; editing coordinates or elevation is separate. The creation
 form can create a disabled station. Global marker visibility never modifies station
 activation. Activation errors leave the last confirmed state visible.
+
+GS-03 implementation: WGS84 geodetic station converted to ECEF, local ENU
+unit rays at the configured elevation mask, and ECEF points converted back to
+geodetic positions for MapLibre's spherical 3D rendering. The cyan wireframe
+uses 48 ring edges and 12 sampled rays; 90° degenerates to the zenith ray.
+Range is slant ray length (100–5000 km; default 1000 km), not a physical
+communication limit. Negative ellipsoid heights are clamped to the visual map
+surface; the geometry model retains the actual station height. Cone visibility
+and range persist; scope is all enabled (max 64, explicit count) or one selected
+station (session-only). Marker visibility and activation are independent.
+Flat Mercator clips at its representable latitude and splits the antimeridian;
+globe rendering uses depth occlusion and supports polar geometry. No RF, contact
+or pass calculations are added by this rendering stage.

@@ -517,3 +517,48 @@ class BrowserSmokeTests(unittest.TestCase):
             expect(panel.get_by_role("button", name="Edit " + name)).to_have_count(0)
         finally:
             self.context.request.delete(BASE_URL + f"/api/v1/ground-stations/{station['id']}")
+
+    def test_ui_014_ground_station_cones_render_and_persist(self):
+        self._open()
+        name = "QA-CONE-" + uuid.uuid4().hex[:8]
+        station = self.context.request.post(BASE_URL + "/api/v1/ground-stations", data={
+            "name": name, "latitude_deg": 18, "longitude_deg": 13,
+            "altitude_m": 0, "min_elevation_deg": 30, "enabled": True,
+        })
+        self.assertEqual(station.status, 201)
+        station = station.json()
+        status = self.page.locator("[data-layer='ground-station-cones']")
+        try:
+            self.page.get_by_role("button", name="Open ground stations").click()
+            panel = self.page.get_by_label("Ground stations", exact=True)
+            expect(panel.get_by_role("button", name="Disable " + name, exact=True)).to_be_visible()
+            panel.get_by_label("Cone stations", exact=True).select_option(str(station["id"]))
+            slider = panel.get_by_role("slider", name="Cone ray range")
+            slider.focus()
+            slider.press("End")
+            self.page.wait_for_timeout(350)
+            before = self._capture_globe("cone-off")
+            panel.get_by_label("Visibility cones", exact=True).check()
+            expect(status).to_have_attribute("data-ready", "true", timeout=20000)
+            expect(status).not_to_have_attribute("data-vertices", "0")
+            self.page.wait_for_timeout(350)
+            after = self._capture_globe("cone-on")
+            self.assertGreater(pixel_difference(before, after), 0.015,
+                               "Enabled cone did not change actual globe pixels")
+            self.assertTrue(self.context.request.get(BASE_URL + "/api/v1/ground-stations/" + str(station["id"])).json()["enabled"])
+            panel.get_by_role("button", name="Disable " + name, exact=True).click()
+            expect(status).to_have_attribute("data-vertices", "0")
+            panel.get_by_role("button", name="Enable " + name, exact=True).click()
+            expect(status).not_to_have_attribute("data-vertices", "0")
+            expect(self.page.locator("footer")).to_contain_text("SETTINGS SAVED", timeout=15000)
+            self.page.reload(wait_until="domcontentloaded")
+            expect(self.page.locator("footer")).to_contain_text("API ONLINE", timeout=45000)
+            self.page.get_by_role("button", name="Open ground stations").click()
+            panel = self.page.get_by_label("Ground stations", exact=True)
+            expect(panel.get_by_label("Visibility cones", exact=True)).to_be_checked()
+            expect(panel.get_by_role("slider", name="Cone ray range")).to_have_value("5000")
+            expect(status).to_have_attribute("data-ready", "true", timeout=20000)
+            panel.get_by_label("Visibility cones", exact=True).uncheck()
+            expect(status).to_have_attribute("data-vertices", "0")
+        finally:
+            self.context.request.delete(BASE_URL + "/api/v1/ground-stations/" + str(station["id"]))
