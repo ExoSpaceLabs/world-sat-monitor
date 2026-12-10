@@ -321,7 +321,7 @@ BEGIN
         ALTER TABLE ground_stations ADD CONSTRAINT ground_stations_max_range_km_check
             CHECK (max_range_km > 0 AND max_range_km <= 9007199254740991);
     END IF;
-END $migration$""")
+END; $migration$""")
         connection.commit()
         return migrated_legacy
 

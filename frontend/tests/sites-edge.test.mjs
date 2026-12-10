@@ -147,3 +147,25 @@ test("Sites initializes real D1, persists settings, and isolates guests", {timeo
     assert.equal((await imported.json()).group.member_count,2);
   } finally { await mf.dispose(); }
 });
+
+// Upgrade the previously released GS-03 schema with explicit finite values.
+test("Sites preserves GS-03 range limits and does not backfill unlimited on restart",{timeout:30000},async()=>{
+  const {Miniflare}=await import("miniflare");
+  const {schemaSql}=await import("../edge/schema.ts");
+  const mf=new Miniflare({modules:true,script:"export default {fetch(){return new Response('ok')}}",d1Databases:["DB"]});
+  try{
+    const db=await mf.getD1Database("DB");
+    await db.batch(schemaSql.replace(/^[ \t]*nominal_range_km INTEGER[^\n]*\n/m,"").split(";").map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)));
+    const visitor="11111111-2222-4333-8444-555555555555", now=new Date().toISOString();
+    await db.prepare("INSERT INTO sites_visitors(id,created_at,last_seen_at,request_day) VALUES(?,?,?,?)").bind(visitor,now,now,now.slice(0,10)).run();
+    await db.prepare("INSERT INTO sites_ground_stations(visitor_id,name,latitude_deg,longitude_deg,altitude_m,min_elevation_deg,max_range_km,enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(visitor,"GS-03",0,0,0,10,5000,1,now,now).run();
+    const load=async(label)=>{const url=new URL("../dist/server/index.js",import.meta.url);url.searchParams.set("range-migration",label);return (await import(url.href)).default;};
+    const request=(worker,path,method="GET",body)=>worker.fetch(new Request("https://example.test/api/v1/"+path,{method,headers:{Cookie:"worldsat_demo="+visitor,"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)}),{DB:db},{waitUntil(){},passThroughOnException(){}});
+    let worker=await load("first");
+    let r=await request(worker,"ground-stations");assert.equal(r.status,200,await r.clone().text());
+    const station=(await r.json()).ground_stations[0];assert.equal(station.max_range_km,5000);
+    r=await request(worker,"ground-stations/"+station.id,"PUT",{name:station.name,latitude_deg:0,longitude_deg:0,altitude_m:0,min_elevation_deg:10,max_range_km:null,enabled:true});
+    assert.equal(r.status,200,await r.clone().text());assert.equal((await r.json()).max_range_km,null);
+    worker=await load("restart");r=await request(worker,"ground-stations/"+station.id);assert.equal(r.status,200,await r.clone().text());assert.equal((await r.json()).max_range_km,null);
+  }finally{await mf.dispose();}
+});
