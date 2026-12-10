@@ -503,9 +503,9 @@ export function WorldSatMonitor() {
       </header>
       <section className="viewport">
         <SpaceBackground enabled={scene.spaceEnvironment} orientation={orientation} solarState={solarState}/>
-        <GlobeMap basemap={basemap} followSatellite={displayTarget.kind === "satellite" && followSatellite && selectedPositionReady} resetKey={resetKey} satellite={satellite} themeBaseColor={appSettings.map.themed_base_color} themeContrast={appSettings.map.themed_contrast} timeResetKey={timeResetKey} timeScale={timeScale} onMapSession={setMapSession} onMapState={setMapState} onOrientationChange={setOrientation} onRotationChange={handleRotationChange}>
+        {settingsLoaded && <GlobeMap basemap={basemap} followSatellite={displayTarget.kind === "satellite" && followSatellite && selectedPositionReady} resetKey={resetKey} satellite={satellite} themeBaseColor={appSettings.map.themed_base_color} themeContrast={appSettings.map.themed_contrast} timeResetKey={timeResetKey} timeScale={timeScale} onMapSession={setMapSession} onMapState={setMapState} onOrientationChange={setOrientation} onRotationChange={handleRotationChange}>
           <DayNightLayer enabled={scene.spaceEnvironment} mapSession={mapSession} onDebugState={handleShadowDebugChange} opacity={scene.shadowOpacity} solarState={solarState}/>
-        </GlobeMap>
+        </GlobeMap>}
         <GroundStationConeLayer mapSession={mapSession} stations={coneStations} visible={appSettings.map.ground_station_cones_visible} hiddenIds={appSettings.map.ground_station_hidden_cone_ids} opacity={appSettings.map.ground_station_volume_opacity} displayKm={appSettings.map.ground_station_render_extent_km}/>
         <GroundStationLayer mapSession={mapSession} stations={groundStations} visible={appSettings.map.ground_stations_visible} names={appSettings.map.ground_station_names_visible}/>
         <GroupSatelliteLayer mapSession={mapSession} positions={visibleGroupPositions} selectedNoradId="" settings={appSettings.group_orbit} onSelect={handleDisplayedSatelliteChange}/>

@@ -170,6 +170,12 @@ export function GlobeMap({
       map.on("style.load", () => {
         if (!map || !maplibreRef.current) return;
         makeAtmosphereTransparent(map);
+        // Report the installed source, not the requested settings value.
+        const actualBasemap = map.getSource("osm-standard") ? "street"
+          : map.getSource("satellite-imagery") ? "satellite"
+          : map.getSource("esri-dark-base") ? "dark"
+          : map.getSource("osm-fallback") ? "fallback" : "unknown";
+        if (containerRef.current) containerRef.current.dataset.activeBasemap = actualBasemap;
         styleTransitionRef.current = false;
         styleRevisionRef.current += 1;
         callbacksRef.current.onMapSession({
@@ -342,6 +348,7 @@ export function GlobeMap({
     fallbackActiveRef.current = false;
     const requestId = ++styleRequestRef.current;
     styleTransitionRef.current = true;
+    if (containerRef.current) containerRef.current.dataset.activeBasemap = "loading";
     callbacksRef.current.onMapSession(null);
     onMapState("loading");
     void loadBasemapStyle(basemap, {baseColor: themeBaseColor, contrast: themeContrast})
@@ -396,7 +403,7 @@ export function GlobeMap({
       aria-label="Interactive rotating 3D Earth map"
       data-layer="globe-map"
     >
-      <div ref={containerRef} className="globe-map-host"/>
+      <div ref={containerRef} className="globe-map-host" data-active-basemap="loading"/>
       {children}
     </div>
   );

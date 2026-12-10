@@ -675,15 +675,36 @@ class BrowserSmokeTests(unittest.TestCase):
             expect(self.page.locator("footer")).to_contain_text("MAP READY",timeout=30000)
             expect(status).to_have_attribute("data-ready","true",timeout=30000)
             expect(status).not_to_have_attribute("data-vertices","0")
+            host=self.page.locator(".globe-map-host")
+            expect(host).to_have_attribute("data-active-basemap","street")
             self._capture_globe("street-mixed-volumes")
             expect(self.page.locator("footer")).to_contain_text("SETTINGS SAVED",timeout=15000)
-            self.page.reload(wait_until="domcontentloaded")
-            expect(self.page.locator("footer")).to_contain_text("MAP READY",timeout=45000)
+            saved=self.context.request.get(BASE_URL+"/api/v1/settings").json()
+            self.assertEqual(saved["map"]["basemap"],"street")
+            self.assertTrue(saved["map"]["ground_station_cones_visible"])
+            # Hold settings briefly to expose startup ordering races. Assert that
+            # the real Street tile source is used after navigation, not just UI state.
+            def delayed_settings(route):
+                import time
+                response=route.fetch()
+                time.sleep(0.5)
+                route.fulfill(response=response)
+            settings_url=BASE_URL+"/api/v1/settings"
+            self.page.route(settings_url,delayed_settings)
+            try:
+                with self.page.expect_response(lambda r:"tile.openstreetmap.org" in r.url and r.status==200,timeout=45000):
+                    self.page.reload(wait_until="domcontentloaded")
+                expect(host).to_have_attribute("data-active-basemap","street",timeout=45000)
+                expect(self.page.locator("footer")).to_contain_text("MAP READY",timeout=45000)
+            finally:
+                self.page.unroute(settings_url,delayed_settings)
             expect(status).to_have_attribute("data-ready","true",timeout=30000)
             expect(status).not_to_have_attribute("data-vertices","0")
             panel=self._settings("MAP")
             expect(panel.get_by_role("button",name="STREET",exact=True)).to_have_attribute("aria-pressed","true")
+            self._capture_globe("street-restored-mixed-volumes")
             panel.get_by_role("button",name="THEMED",exact=True).click()
+            expect(host).to_have_attribute("data-active-basemap","dark",timeout=30000)
             expect(self.page.locator("footer")).to_contain_text("MAP READY",timeout=30000)
             expect(status).to_have_attribute("data-ready","true",timeout=30000)
             panel=self._settings("GROUND STATIONS")

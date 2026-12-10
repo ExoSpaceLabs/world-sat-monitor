@@ -95,3 +95,11 @@ uniform lookups and repeated render exceptions. Browser regression combines
 closed, long-range and unlimited sectors on Street, reload and reset. Exact
 native cause remains unconfirmed; fixture tiles/software WebGL are not native
 GPU or live tile-provider qualification.
+
+Native follow-up: Street contrast and station reset passed; reload displayed
+Themed while the Settings selection remained Street. Map construction now
+waits for the initial settings request (including failure/default handling).
+The globe host exposes the installed basemap derived from actual map sources.
+The mixed-sector regression delays settings hydration, verifies persisted
+Street/volume preferences, requires a Street tile response after reload, and
+checks the installed source and restored cone readiness before switching back.

@@ -142,3 +142,11 @@ test("basemap replacement invalidates custom layer sessions and avoids style dif
   assert.match(globe,/!styleTransitionRef\.current && earthMovesUnderCamera/);
   assert.match(globe,/initialBasemap !== basemapRef\.current/);
 });
+
+test("globe construction waits for persisted settings and exposes the installed basemap",async()=>{
+  const monitor=await source(new URL("../app/components/world-sat-monitor/WorldSatMonitor.tsx",import.meta.url));
+  const globe=await source(globeMapUrl);
+  assert.match(monitor,/\{settingsLoaded && <GlobeMap basemap=\{basemap\}/);
+  assert.match(globe,/dataset\.activeBasemap = actualBasemap/);
+  assert.match(globe,/map\.getSource\("osm-standard"\) \? "street"/);
+});
