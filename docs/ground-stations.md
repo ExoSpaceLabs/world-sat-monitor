@@ -62,3 +62,8 @@ Per-station range and consolidated navigation are tracked separately in #56/#57.
 GS-03B: max_range_km is now a station-owned nominal slant limit (integer 100–5000 km; default 1000 km for legacy and new records). The previous display-only global range is discarded, not converted into physical capability. PostgreSQL and D1 apply additive migrations without deleting stations. Both range and elevation preview while editing and persist only on Save. Global volume opacity and per-ID hidden-volume preferences persist separately from activation. A future link budget must qualify the nominal range; this is not measured RF capability.
 
 GS-03C: navigation now has one Settings button (Map / Orbital / Ground Stations) and Manager (Single / Grouped / Ground Stations). Manager owns station definition, operational activation and CRUD; editor above a separately scrollable registry. Settings owns rendering only, with independent category resets; resetting Map does not reset station rendering or physical data. The existing Single/Group orbital settings continue to follow the selected display mode. Ground station slider previews are cancelled when leaving the Manager tab or closing it.
+
+Migration regression coverage: old PostgreSQL and D1 station rows retain identity,
+activation and elevation with new nominal range default, and repeated migration
+must not reset a configured range. Settings tests cover old display-range removal,
+per-station volume choices, opacity and independent Map reset.

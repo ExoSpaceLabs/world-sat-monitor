@@ -150,7 +150,7 @@ class ConeLayer implements CustomLayerInterface{
       gl.uniform1f(shader.u("u_outline"),1);
       gl.bindBuffer(gl.ARRAY_BUFFER,globe?this.globe:this.flat);
       gl.vertexAttribPointer(shader.vertex,3,gl.FLOAT,false,0,0);
-      gl.disableVertexAttribArray(shader.fraction);gl.vertexAttrib1f(shader.fraction,1);
+      gl.disableVertexAttribArray(shader.fraction);
       gl.drawArrays(gl.LINES,0,vertices);
       this.status({ready:true,vertices:vertices+surfaceVertices,error:null});
     }catch(e){this.status({ready:false,vertices:0,error:e instanceof Error?e.message:String(e)});}
