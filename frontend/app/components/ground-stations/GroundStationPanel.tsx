@@ -22,6 +22,16 @@ export function GroundStationPanel({stations,visible,names,loaded,loadError,onVi
       onSaved(await saveGroundStation(data,editing));reset();
     }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}
   };
+  const toggleStation=async(station:GroundStation)=>{
+    setBusy(true);setError("");
+    try{
+      const data:GroundStationInput={name:station.name,latitude_deg:station.latitude_deg,longitude_deg:station.longitude_deg,altitude_m:station.altitude_m,min_elevation_deg:station.min_elevation_deg,enabled:!station.enabled};
+      const saved=await saveGroundStation(data,station.id);
+      onSaved(saved);
+      // Do not let an already-open edit draft undo an operational toggle.
+      if(editing===station.id)setDraft(current=>({...current,enabled:saved.enabled}));
+    }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}
+  };
   const remove=async(id:number)=>{
     setBusy(true);setError("");
     try{await deleteGroundStation(id);onDeleted(id);if(editing===id)reset();setConfirmDelete(null);}
@@ -38,7 +48,9 @@ export function GroundStationPanel({stations,visible,names,loaded,loadError,onVi
       {loadError&&<div role="alert">{loadError} <button type="button" onClick={onRefresh}>RETRY</button></div>}
       {!loaded&&!loadError&&<p>Loading stations…</p>}
       {loaded&&!stations.length&&<p className="gs-note">No stations configured.</p>}
+      {error&&<p role="alert">{error}</p>}
       {stations.map(s=><div className="gs-entry" key={s.id}><div><strong>{s.name}</strong><small>{s.latitude_deg.toFixed(3)}°, {s.longitude_deg.toFixed(3)}° · {s.enabled?"ENABLED":"DISABLED"}</small></div>
+        <button type="button" className={`gs-activation ${s.enabled?"is-enabled":""}`} disabled={busy} onClick={()=>void toggleStation(s)} aria-label={`${s.enabled?"Disable":"Enable"} ${s.name}`}>{s.enabled?"DISABLE":"ENABLE"}</button>
         <button type="button" disabled={busy} onClick={()=>edit(s)} aria-label={`Edit ${s.name}`}>EDIT</button>
         {confirmDelete===s.id?<><button type="button" disabled={busy} onClick={()=>void remove(s.id)} aria-label={`Confirm delete ${s.name}`}>CONFIRM</button><button type="button" onClick={()=>setConfirmDelete(null)}>CANCEL</button></>:<button type="button" disabled={busy} onClick={()=>setConfirmDelete(s.id)} aria-label={`Delete ${s.name}`}>DELETE</button>}
       </div>)}
@@ -47,8 +59,7 @@ export function GroundStationPanel({stations,visible,names,loaded,loadError,onVi
       <form className="gs-form" onSubmit={submit}>
         <label>Station name<input required maxLength={128} value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/></label>
         {fields.map(([key,label,min,max])=><label key={key}>{label}<input type="number" step="any" required min={min} max={max} value={draft[key]} onChange={e=>setDraft({...draft,[key]:e.target.value})}/></label>)}
-        <label className="gs-toggle"><input type="checkbox" checked={draft.enabled} onChange={e=>setDraft({...draft,enabled:e.target.checked})}/> Station enabled</label>
-        {error&&<p role="alert">{error}</p>}
+        {editing===undefined&&<label className="gs-toggle"><input type="checkbox" checked={draft.enabled} onChange={e=>setDraft({...draft,enabled:e.target.checked})}/> Enable on creation</label>}
         <button type="submit" disabled={busy||!loaded}>{editing===undefined?"ADD STATION":"SAVE STATION"}</button>
         {editing!==undefined&&<button type="button" disabled={busy} onClick={reset}>CANCEL EDIT</button>}
       </form>

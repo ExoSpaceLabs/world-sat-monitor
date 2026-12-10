@@ -24,3 +24,8 @@ Testing: backend validation, additive migrations, D1 guest isolation/CRUD, real
 browser management and marker toggles, settings persistence and mobile controls.
 Native GPU verification of occlusion, polar/dateline rendering and live basemaps
 is still required before release; the browser test does not qualify every pixel.
+
+Station activation is an explicit per-row ENABLE/DISABLE action, persisted immediately
+on successful API response; editing coordinates or elevation is separate. The creation
+form can create a disabled station. Global marker visibility never modifies station
+activation. Activation errors leave the last confirmed state visible.

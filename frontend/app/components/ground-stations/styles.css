@@ -18,3 +18,5 @@
 .ground-station-trigger i:after{display:none}
 @media(max-width:800px){.ground-station-panel{right:14px}}
 @media(max-width:480px){.topbar-actions .settings-trigger{width:30px}.topbar-actions .display-mode-switch .settings-trigger{width:30px}}
+
+.ground-station-panel button.gs-activation.is-enabled{border-color:#3e977e;color:#79e0b0}.ground-station-panel button.gs-activation:not(.is-enabled){border-color:#5e707b;color:#b9c9cf}
