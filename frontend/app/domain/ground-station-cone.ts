@@ -5,7 +5,7 @@ export type ConePoint = {lat:number;lon:number;heightM:number};
 export const MAX_RENDERED_CONES=64;
 const A=6378137, F=1/298.257223563, B=A*(1-F), E2=F*(2-F);
 const DEG=Math.PI/180;
-const RING=48, SPOKES=12, STEPS=8;
+const RING=48, STEPS=8, ELEVATION_STEPS=12;
 const normLon=(lon:number)=>((lon+180)%360+360)%360-180;
 
 export function stationFrame(station:Pick<GroundStation,"latitude_deg"|"longitude_deg"|"altitude_m">) {
@@ -45,7 +45,8 @@ export function coneSegments(station:GroundStation,rangeKm:number):Array<[ConePo
   if(el<90){
     for(let i=0;i<RING;i++)result.push([point(i*360/RING,1),point((i+1)*360/RING,1)]);
   }
-  for(let i=0;i<(el===90?1:SPOKES);i++){
+  // Outline only the rim; a 90° sector is represented by a zenith ray.
+  for(let i=0;i<(el===90?1:0);i++){
     for(let j=0;j<STEPS;j++)result.push([point(i*360/SPOKES,j/STEPS),point(i*360/SPOKES,(j+1)/STEPS)]);
   }
   return result;
@@ -73,15 +74,54 @@ export function selectConeStations(stations:GroundStation[],stationId:number|nul
   const enabled=stations.filter(s=>s.enabled&&(stationId===null||s.id===stationId));
   return {stations:enabled.slice(0,MAX_RENDERED_CONES),total:enabled.length};
 }
+// Each vertex carries normalized slant range so the renderer can fade the
+// boundary surface with distance. No internal wireframe rays.
+export type SectorVertex={point:ConePoint;fraction:number};
+export function sectorTriangles(station:GroundStation,rangeKm:number):Array<[SectorVertex,SectorVertex,SectorVertex]>{
+  const el=station.min_elevation_deg;
+  if(el>=90)return [];
+  const frame=stationFrame(station),range=Math.min(5000,Math.max(100,rangeKm))*1000;
+  const apex:SectorVertex={point:{lat:station.latitude_deg,lon:normLon(station.longitude_deg),heightM:station.altitude_m},fraction:0};
+  const vertex=(az:number,elevation:number,fraction:number):SectorVertex=>fraction===0?apex:{
+    point:ecefToConePoint(rayPointEcef(frame,az,elevation,range*fraction)),fraction};
+  const result:Array<[SectorVertex,SectorVertex,SectorVertex]>=[];
+  const quad=(a:SectorVertex,b:SectorVertex,c:SectorVertex,d:SectorVertex)=>result.push([a,b,c],[a,c,d]);
+  // Cache polar grid vertices so adjacent patches share exactly the same geometry.
+  const side=Array.from({length:STEPS+1},(_,j)=>Array.from({length:RING},(_,i)=>vertex(i*360/RING,el,j/STEPS)));
+  const cap=Array.from({length:ELEVATION_STEPS+1},(_,j)=>Array.from({length:RING},(_,i)=>vertex(i*360/RING,el+(90-el)*j/ELEVATION_STEPS,1)));
+  for(let i=0;i<RING;i++){
+    const next=(i+1)%RING;
+    result.push([apex,side[1][i],side[1][next]]);
+    for(let j=1;j<STEPS;j++)quad(side[j][i],side[j+1][i],side[j+1][next],side[j][next]);
+    for(let j=0;j<ELEVATION_STEPS-1;j++)quad(cap[j][i],cap[j][next],cap[j+1][next],cap[j+1][i]);
+    result.push([cap[ELEVATION_STEPS-1][i],cap[ELEVATION_STEPS-1][next],cap[ELEVATION_STEPS][0]]);
+  }
+  return result;
+}
+type SurfacePoint=[number,number,number,number];
+function clipPolygon(input:SurfacePoint[],axis:0|1,bound:number,keepGreater:boolean):SurfacePoint[]{
+  const out:SurfacePoint[]=[];
+  const inside=(p:SurfacePoint)=>keepGreater?p[axis]>=bound:p[axis]<=bound;
+  for(let i=0;i<input.length;i++){
+    const a=input[i],b=input[(i+1)%input.length],ai=inside(a),bi=inside(b);
+    if(ai)out.push(a);
+    if(ai!==bi){
+      const t=(bound-a[axis])/(b[axis]-a[axis]);
+      out.push(a.map((v,j)=>v+t*(b[j]-v)) as SurfacePoint);
+    }
+  }
+  return out;
+}
 export function buildConeGeometry(stations:GroundStation[],rangeKm:number,extent:number){
-  const globe:number[]=[],flat:number[]=[];
+  const globe:number[]=[],flat:number[]=[],globeSurface:number[]=[],flatSurface:number[]=[];
   const append=(out:number[],a:Vec,b:Vec)=>out.push(a[0]*extent,a[1]*extent,a[2],b[0]*extent,b[1]*extent,b[2]);
+  const appendSurface=(out:number[],vertices:SurfacePoint[])=>{
+    for(const v of vertices)out.push(v[0]*extent,v[1]*extent,v[2],v[3]);
+  };
   for(const station of stations.filter(s=>s.enabled).slice(0,MAX_RENDERED_CONES)){
     for(const [left,right] of coneSegments(station,rangeKm)){
       const a=mercator(left),b=mercator(right);
-      // Globe projects each endpoint independently in periodic sphere space.
       append(globe,a,b);
-      // Flat Mercator splits a dateline crossing into two short edge segments.
       if(b[0]-a[0]>0.5)b[0]-=1;
       else if(b[0]-a[0]<-0.5)b[0]+=1;
       for(const offset of [-1,0,1]){
@@ -89,6 +129,19 @@ export function buildConeGeometry(stations:GroundStation[],rangeKm:number,extent
         if(clipped)append(flat,...clipped);
       }
     }
+    for(const triangle of sectorTriangles(station,rangeKm)){
+      const points=triangle.map(v=>[...mercator(v.point),v.fraction] as SurfacePoint);
+      appendSurface(globeSurface,points);
+      const anchor=points[0][0];
+      const unwrapped=points.map(v=>[v[0]-Math.round(v[0]-anchor),v[1],v[2],v[3]] as SurfacePoint);
+      for(const offset of [-1,0,1]){
+        let polygon=unwrapped.map(v=>[v[0]+offset,v[1],v[2],v[3]] as SurfacePoint);
+        for(const [axis,bound,greater] of [[0,0,true],[0,1,false],[1,0,true],[1,1,false]] as const){
+          polygon=clipPolygon(polygon,axis,bound,greater);
+        }
+        for(let i=1;i+1<polygon.length;i++)appendSurface(flatSurface,[polygon[0],polygon[i],polygon[i+1]]);
+      }
+    }
   }
-  return {globe:new Float32Array(globe),flat:new Float32Array(flat)};
+  return {globe:new Float32Array(globe),flat:new Float32Array(flat),globeSurface:new Float32Array(globeSurface),flatSurface:new Float32Array(flatSurface)};
 }

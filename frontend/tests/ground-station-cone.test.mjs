@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {stationFrame,rayPointEcef,ecefToConePoint,coneSegments,buildConeGeometry,selectConeStations,MAX_RENDERED_CONES} from "../app/domain/ground-station-cone.ts";
+import {stationFrame,rayPointEcef,ecefToConePoint,coneSegments,sectorTriangles,buildConeGeometry,selectConeStations,MAX_RENDERED_CONES} from "../app/domain/ground-station-cone.ts";
 const station=(lat=0,lon=0,el=10)=>({id:1,name:"QA",latitude_deg:lat,longitude_deg:lon,altitude_m:0,min_elevation_deg:el,enabled:true});
 const close=(a,b,tol=1e-6)=>assert.ok(Math.abs(a-b)<tol,`${a} vs ${b}`);
 test("WGS84 reference equator and pole, ENU slant range and elevation",()=>{
@@ -18,7 +18,12 @@ test("WGS84 reference equator and pole, ENU slant range and elevation",()=>{
 });
 test("mask geometry, range, and zenith degeneracy",()=>{
   const low=coneSegments(station(0,0,10),1000),high=coneSegments(station(0,0,60),1000);
-  assert.equal(low.length,144);assert.equal(high.length,144);
+  assert.equal(low.length,48);assert.equal(high.length,48);
+  assert.ok(sectorTriangles(station(0,0,10),1000).length>0);
+  assert.equal(sectorTriangles(station(0,0,90),1000).length,0);
+  const vertices=sectorTriangles(station(0,0,0),1000).flat();
+  assert.ok(vertices.some(v=>Math.abs(v.point.heightM-1e6)<1e-5), "hemisphere includes full zenith range");
+  assert.ok(vertices.some(v=>v.fraction===0)&&vertices.some(v=>v.fraction===1));
   assert.ok(high[0][0].heightM>low[0][0].heightM);
   assert.ok(coneSegments(station(0,0,10),2000)[0][0].heightM>low[0][0].heightM);
   assert.equal(coneSegments(station(0,0,90),1000).length,8);
@@ -27,7 +32,12 @@ test("polar and dateline vertices finite; Mercator segments clipped to world edg
   for(const s of [station(0,179),station(90,0),station(-90,180),station(85,-179)]){
     const g=buildConeGeometry([s],5000,8192);
     assert.ok(g.globe.length>0);
-    for(const values of [g.globe,g.flat])assert.ok([...values].every(Number.isFinite));
+    for(const values of [g.globe,g.flat,g.globeSurface,g.flatSurface])assert.ok([...values].every(Number.isFinite));
+    for(let i=0;i<g.flatSurface.length;i+=4){
+      assert.ok(g.flatSurface[i]>=-0.001&&g.flatSurface[i]<=8192.001);
+      assert.ok(g.flatSurface[i+1]>=-0.001&&g.flatSurface[i+1]<=8192.001);
+      assert.ok(g.flatSurface[i+3]>=0&&g.flatSurface[i+3]<=1);
+    }
     for(let i=0;i<g.flat.length;i+=6){
       for(const j of [i,i+1,i+3,i+4])assert.ok(g.flat[j]>=-0.001&&g.flat[j]<=8192.001);
       assert.ok(Math.abs(g.flat[i]-g.flat[i+3])<=4096);

@@ -48,3 +48,13 @@ preference (100 km increments); station elevation is a per-station operational
 mask (0–90 degrees, 0.1 degree UI increments). Editing an existing station previews
 its cone when enabled and within scope, without mutating stored station data until
 SAVE STATION. Cancel or close discards the preview. Creation uses the same slider.
+
+Rendering revision after native review: the visibility region is a spherical
+sector (slant range centred on the station), comprising tessellated elevation-mask
+side and spherical outer cap. Surface opacity fades with normalized slant range;
+only the rim boundary remains outlined, except a zenith ray at 90 degrees.
+Street basemap uses the same camera-ray/Earth overlap contrast convention as
+orbital tracks: black over the Earth disk and cyan in space, including in the
+fragment shader. Flat Mercator clips triangles at the world edges. This is a
+translucent boundary mesh, not volumetric ray marching or an RF link budget.
+Per-station range and consolidated navigation are tracked separately in #56/#57.
