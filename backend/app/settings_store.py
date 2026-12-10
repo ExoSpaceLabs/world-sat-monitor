@@ -24,6 +24,9 @@ class MapSettings(BaseModel):
     time_scale: float = Field(default=1.0, ge=0.0, le=360.0)
     ground_stations_visible: bool = False
     ground_station_names_visible: bool = True
+    ground_station_cones_visible: bool = False
+    ground_station_hidden_cone_ids: list[int] = Field(default_factory=list)
+    ground_station_volume_opacity: float = Field(default=1, ge=0, le=1)
 
 
 class OrbitPathSettings(BaseModel):

@@ -29,3 +29,44 @@ Station activation is an explicit per-row ENABLE/DISABLE action, persisted immed
 on successful API response; editing coordinates or elevation is separate. The creation
 form can create a disabled station. Global marker visibility never modifies station
 activation. Activation errors leave the last confirmed state visible.
+
+GS-03 implementation: WGS84 geodetic station converted to ECEF, local ENU
+unit rays at the configured elevation mask, and ECEF points converted back to
+geodetic positions for MapLibre's spherical 3D rendering. The cyan wireframe
+uses 48 ring edges and 12 sampled rays; 90° degenerates to the zenith ray.
+Range is slant ray length (100–5000 km; default 1000 km), not a physical
+communication limit. Negative ellipsoid heights are clamped to the visual map
+surface; the geometry model retains the actual station height. Cone visibility
+and range persist; scope is all enabled (max 64, explicit count) or one selected
+station (session-only). Marker visibility and activation are independent.
+Flat Mercator clips at its representable latitude and splits the antimeridian;
+globe rendering uses depth occlusion and supports polar geometry. No RF, contact
+or pass calculations are added by this rendering stage.
+
+Both cone ray range and minimum elevation use sliders. Range is a global display
+preference (100 km increments); station elevation is a per-station operational
+mask (0–90 degrees, 0.1 degree UI increments). Editing an existing station previews
+its cone when enabled and within scope, without mutating stored station data until
+SAVE STATION. Cancel or close discards the preview. Creation uses the same slider.
+
+Rendering revision after native review: the visibility region is a spherical
+sector (slant range centred on the station), comprising tessellated elevation-mask
+side and spherical outer cap. Surface opacity fades with normalized slant range;
+only the rim boundary remains outlined, except a zenith ray at 90 degrees.
+Street basemap uses the same camera-ray/Earth overlap contrast convention as
+orbital tracks: black over the Earth disk and cyan in space, including in the
+fragment shader. Flat Mercator clips triangles at the world edges. This is a
+translucent boundary mesh, not volumetric ray marching or an RF link budget.
+Per-station range and consolidated navigation are tracked separately in #56/#57.
+
+GS-03B: max_range_km is now a station-owned nominal slant limit (integer 100–5000 km; default 1000 km for legacy and new records). The previous display-only global range is discarded, not converted into physical capability. PostgreSQL and D1 apply additive migrations without deleting stations. Both range and elevation preview while editing and persist only on Save. Global volume opacity and per-ID hidden-volume preferences persist separately from activation. A future link budget must qualify the nominal range; this is not measured RF capability.
+
+GS-03C: navigation now has one Settings button (Map / Orbital / Ground Stations) and Manager (Single / Grouped / Ground Stations). Manager owns station definition, operational activation and CRUD; editor above a separately scrollable registry. Settings owns rendering only, with independent category resets; resetting Map does not reset station rendering or physical data. The existing Single/Group orbital settings continue to follow the selected display mode. Ground station slider previews are cancelled when leaving the Manager tab or closing it.
+
+Migration regression coverage: old PostgreSQL and D1 station rows retain identity,
+activation and elevation with new nominal range default, and repeated migration
+must not reset a configured range. Settings tests cover old display-range removal,
+per-station volume choices, opacity and independent Map reset.
+
+Ground-station display note: hiding station markers also hides their labels;
+visibility volumes remain independently controlled and can remain visible.

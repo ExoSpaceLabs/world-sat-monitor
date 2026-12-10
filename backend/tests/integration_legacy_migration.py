@@ -79,3 +79,24 @@ with connect() as connection:
     assert legacy_column_count["count"] == 0
 
 print("legacy schema migration verified")
+
+# Simulate an existing GS-01/02 database, which has no nominal range column.
+with connect() as connection:
+    connection.execute("ALTER TABLE ground_stations DROP COLUMN max_range_km")
+    row = connection.execute("""INSERT INTO ground_stations(name,latitude_deg,longitude_deg,altitude_m,min_elevation_deg,enabled)
+        VALUES ('LEGACY-GS',45,15,12,7.5,false) RETURNING id""").fetchone()
+    station_id = row["id"]
+    connection.commit()
+assert migrate_legacy_schema() is False
+assert migrate_legacy_schema() is False
+with connect() as connection:
+    station = connection.execute("SELECT * FROM ground_stations WHERE id=%s", (station_id,)).fetchone()
+    assert station["name"] == "LEGACY-GS" and station["latitude_deg"] == 45
+    assert station["min_elevation_deg"] == 7.5 and station["enabled"] is False
+    assert station["max_range_km"] == 1000
+    connection.execute("UPDATE ground_stations SET max_range_km=2700 WHERE id=%s", (station_id,))
+    connection.commit()
+assert migrate_legacy_schema() is False
+with connect() as connection:
+    assert connection.execute("SELECT max_range_km FROM ground_stations WHERE id=%s", (station_id,)).fetchone()["max_range_km"] == 2700
+print("ground station range migration verified")

@@ -9,12 +9,14 @@ class GroundStationTests(unittest.TestCase):
         self.assertEqual(value.name, "QA")
         self.assertEqual(value.longitude_deg, -180)
         self.assertEqual(value.min_elevation_deg, 10)
+        self.assertEqual(value.max_range_km, 1000)
         self.assertTrue(value.enabled)
 
     def test_invalid_values(self):
         base = dict(name="QA", latitude_deg=0, longitude_deg=0, altitude_m=0)
         for key, value in [("name", " "), ("latitude_deg", 91), ("longitude_deg", -181),
                            ("altitude_m", float("nan")), ("altitude_m", 100001),
+                           ("max_range_km", 99), ("max_range_km", 5001), ("max_range_km", 100.5),
                            ("min_elevation_deg", -1), ("min_elevation_deg", 91),
                            ("latitude_deg", True), ("enabled", "true")]:
             with self.subTest(key=key, value=value), self.assertRaises(ValidationError):

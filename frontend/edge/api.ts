@@ -31,7 +31,13 @@ const empty = () => new Response(null, {status: 204, headers: {"Cache-Control": 
 
 async function init(db: DB) {
   initialized ??= db.batch(schemaSql.split(";").map(sql => sql.trim()).filter(Boolean)
-    .map(sql => db.prepare(sql))).then(() => undefined).catch((reason: unknown) => {
+    .map(sql => db.prepare(sql))).then(async () => {
+    const hasRange=async()=> (await db.prepare("PRAGMA table_info(sites_ground_stations)").all<Row>()).results.some(column=>column.name==="max_range_km");
+    if(!await hasRange()){
+      try{await db.prepare("ALTER TABLE sites_ground_stations ADD COLUMN max_range_km INTEGER NOT NULL DEFAULT 1000 CHECK (max_range_km BETWEEN 100 AND 5000)").run();}
+      catch(reason){if(!await hasRange())throw reason;}
+    }
+  }).catch((reason: unknown) => {
     initialized = null;
     throw reason;
   });
@@ -338,7 +344,7 @@ async function catalogSearch(ctx: Context, query: string) {
 }
 
 function groundStationInput(data: Row) {
-  const keys = ["name","latitude_deg","longitude_deg","altitude_m","min_elevation_deg","enabled"];
+  const keys = ["name","latitude_deg","longitude_deg","altitude_m","min_elevation_deg","max_range_km","enabled"];
   if (Object.keys(data).some(key=>!keys.includes(key))) return error(422,"Unknown ground station field");
   if (typeof data.name !== "string") return error(422,"Station name must be a string");
   const name = validateName(data.name);
@@ -351,8 +357,10 @@ function groundStationInput(data: Row) {
   const enabled = data.enabled === undefined ? true : data.enabled;
   if (typeof enabled !== "boolean") return error(422,"enabled must be boolean");
   const longitude = number("longitude_deg",-180,180);
+  const maxRange=number("max_range_km",100,5000,1000);
+  if(!Number.isInteger(maxRange))return error(422,"max_range_km must be an integer");
   return [name,number("latitude_deg",-90,90),longitude===180?-180:longitude,
-    number("altitude_m",-1000,100000),number("min_elevation_deg",0,90,10),enabled?1:0];
+    number("altitude_m",-1000,100000),number("min_elevation_deg",0,90,10),maxRange,enabled?1:0];
 }
 function groundStationPayload(row: Row) {
   const {visitor_id: _owner, ...record} = row;
@@ -380,8 +388,8 @@ async function handle(ctx: Context): Promise<Response> {
     if (!id && method === "POST") {
       const values = groundStationInput(await body(ctx)), now = iso();
       // Guard the guest cap within the same SQL statement as the insert.
-      const created = await one(db,`INSERT INTO sites_ground_stations(visitor_id,name,latitude_deg,longitude_deg,altitude_m,min_elevation_deg,enabled,created_at,updated_at)
-        SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM sites_ground_stations WHERE visitor_id=?)<200 RETURNING *`,
+      const created = await one(db,`INSERT INTO sites_ground_stations(visitor_id,name,latitude_deg,longitude_deg,altitude_m,min_elevation_deg,max_range_km,enabled,created_at,updated_at)
+        SELECT ?,?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM sites_ground_stations WHERE visitor_id=?)<200 RETURNING *`,
         visitor,...values,now,now,visitor);
       if (!created) return error(429,"Demo ground station limit reached");
       return response(groundStationPayload(created),201);
@@ -393,7 +401,7 @@ async function handle(ctx: Context): Promise<Response> {
     }
     if (id && method === "PUT") {
       const values = groundStationInput(await body(ctx));
-      const record = await one(db,`UPDATE sites_ground_stations SET name=?,latitude_deg=?,longitude_deg=?,altitude_m=?,min_elevation_deg=?,enabled=?,updated_at=?
+      const record = await one(db,`UPDATE sites_ground_stations SET name=?,latitude_deg=?,longitude_deg=?,altitude_m=?,min_elevation_deg=?,max_range_km=?,enabled=?,updated_at=?
         WHERE id=? AND visitor_id=? RETURNING *`,...values,iso(),id,visitor);
       return record ? response(groundStationPayload(record)) : error(404,"Ground station not found");
     }

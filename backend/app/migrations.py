@@ -274,6 +274,7 @@ CREATE TABLE IF NOT EXISTS ground_stations (
     longitude_deg DOUBLE PRECISION NOT NULL CHECK (longitude_deg BETWEEN -180 AND 180),
     altitude_m DOUBLE PRECISION NOT NULL CHECK (altitude_m BETWEEN -1000 AND 100000),
     min_elevation_deg DOUBLE PRECISION NOT NULL DEFAULT 10 CHECK (min_elevation_deg BETWEEN 0 AND 90),
+    max_range_km INTEGER NOT NULL DEFAULT 1000 CHECK (max_range_km BETWEEN 100 AND 5000),
     enabled BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -300,6 +301,7 @@ def migrate_schema() -> bool:
             connection.execute(LEGACY_TO_ELEMENT_SET_SQL)
         connection.execute(CURRENT_SCHEMA_SQL)
         connection.execute(GROUND_STATIONS_SQL)
+        connection.execute("ALTER TABLE ground_stations ADD COLUMN IF NOT EXISTS max_range_km INTEGER NOT NULL DEFAULT 1000 CHECK (max_range_km BETWEEN 100 AND 5000)")
         connection.commit()
         return migrated_legacy
 

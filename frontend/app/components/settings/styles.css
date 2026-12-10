@@ -12,3 +12,5 @@
 @keyframes panel-in{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
 @media(max-width:700px){.settings-panel{top:8px;right:10px;left:10px;width:auto;max-height:calc(100% - 16px)}}
 @media(prefers-reduced-motion:reduce){.settings-panel{animation:none}}
+
+.unified-settings-panel{width:360px}.settings-tabs button{font-size:8px;letter-spacing:.08em}.settings-tab-content{min-width:0}.settings-tab-content .gs-cone-choices{max-height:200px;overflow:auto}.settings-tab-content .gs-note{line-height:1.5}@media(max-width:700px){.unified-settings-panel{width:auto}}
