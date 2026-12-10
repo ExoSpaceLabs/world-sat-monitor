@@ -30,7 +30,7 @@ test("mask geometry, range, and zenith degeneracy",()=>{
 });
 test("polar and dateline vertices finite; Mercator segments clipped to world edges",()=>{
   for(const s of [station(0,179),station(90,0),station(-90,180),station(85,-179)]){
-    const g=buildConeGeometry([s],5000,8192);
+    const g=buildConeGeometry([{...s,max_range_km:5000}],8192);
     assert.ok(g.globe.length>0);
     for(const values of [g.globe,g.flat,g.globeSurface,g.flatSurface])assert.ok([...values].every(Number.isFinite));
     for(let i=0;i<g.flatSurface.length;i+=4){
@@ -46,9 +46,15 @@ test("polar and dateline vertices finite; Mercator segments clipped to world edg
 });
 test("selection and render budget never include disabled stations",()=>{
   const many=Array.from({length:MAX_RENDERED_CONES+4},(_,i)=>({...station(),id:i,enabled:i!==0}));
-  const selected=selectConeStations(many,null);
+  const selected=selectConeStations(many,[]);
   assert.equal(selected.total,MAX_RENDERED_CONES+3);assert.equal(selected.stations.length,MAX_RENDERED_CONES);
-  assert.equal(selectConeStations(many,0).stations.length,0);
-  assert.equal(selectConeStations(many,1).stations[0].id,1);
-  assert.equal(buildConeGeometry([{...station(),enabled:false}],1000,8192).globe.length,0);
+  assert.ok(selectConeStations(many,[1]).stations.every(s=>s.id!==1));
+  assert.equal(selectConeStations(many,[1]).total,MAX_RENDERED_CONES+2);
+  assert.equal(buildConeGeometry([{...station(),enabled:false}],8192).globe.length,0);
+});
+
+test("each station uses its own slant range",()=>{
+  const a=buildConeGeometry([{...station(),max_range_km:1000}],8192);
+  const b=buildConeGeometry([{...station(),max_range_km:3000}],8192);
+  assert.ok(b.globeSurface.filter((_,i)=>i%4===2).reduce((a,b)=>Math.max(a,b),0)>a.globeSurface.filter((_,i)=>i%4===2).reduce((a,b)=>Math.max(a,b),0)*2.9);
 });

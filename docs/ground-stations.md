@@ -58,3 +58,5 @@ orbital tracks: black over the Earth disk and cyan in space, including in the
 fragment shader. Flat Mercator clips triangles at the world edges. This is a
 translucent boundary mesh, not volumetric ray marching or an RF link budget.
 Per-station range and consolidated navigation are tracked separately in #56/#57.
+
+GS-03B: max_range_km is now a station-owned nominal slant limit (integer 100–5000 km; default 1000 km for legacy and new records). The previous display-only global range is discarded, not converted into physical capability. PostgreSQL and D1 apply additive migrations without deleting stations. Both range and elevation preview while editing and persist only on Save. Global volume opacity and per-ID hidden-volume preferences persist separately from activation. A future link budget must qualify the nominal range; this is not measured RF capability.

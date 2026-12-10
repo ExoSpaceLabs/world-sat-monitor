@@ -25,7 +25,8 @@ class MapSettings(BaseModel):
     ground_stations_visible: bool = False
     ground_station_names_visible: bool = True
     ground_station_cones_visible: bool = False
-    ground_station_cone_range_km: int = Field(default=1000, ge=100, le=5000)
+    ground_station_hidden_cone_ids: list[int] = Field(default_factory=list)
+    ground_station_volume_opacity: float = Field(default=1, ge=0, le=1)
 
 
 class OrbitPathSettings(BaseModel):

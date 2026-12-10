@@ -47,6 +47,7 @@ uniform vec3 u_camera;
 uniform float u_street;
 uniform float u_globe;
 uniform float u_outline;
+uniform float u_opacity;
 out vec4 fragColor;
 void main(){
   vec3 ray=v_world-u_camera;
@@ -56,7 +57,7 @@ void main(){
   vec3 color=(u_street>0.5&&overEarth)?vec3(0.025,0.035,0.039):vec3(0.25,0.83,0.97);
   float alpha=mix(0.025,0.24,pow(clamp(1.0-v_fraction,0.0,1.0),1.4));
   if(u_outline>0.5)alpha=0.56;
-  fragColor=vec4(color,alpha);
+  fragColor=vec4(color,alpha*u_opacity);
 }`);
     p=gl.createProgram();if(!p)throw Error("Cannot allocate cone program");
     gl.attachShader(p,vs);gl.attachShader(p,fs);gl.linkProgram(p);
@@ -97,8 +98,9 @@ class ConeLayer implements CustomLayerInterface{
   private programs=new Map<string,ReturnType<typeof program>>();
   private dirty=true;
   private signature="";
-  constructor(private geometry:Geometry,private report:(status:Report)=>void){}
+  constructor(private geometry:Geometry,private report:(status:Report)=>void,private opacity:number){}
   private status(next:Report){const signature=JSON.stringify(next);if(signature!==this.signature){this.signature=signature;this.report(next);}}
+  setOpacity(opacity:number){this.opacity=opacity;this.map?.triggerRepaint();}
   update(geometry:Geometry){this.geometry=geometry;this.dirty=true;this.map?.triggerRepaint();}
   onAdd(map:MapLibreMap,gl:WebGL2RenderingContext){
     this.map=map;this.vao=gl.createVertexArray();this.globe=gl.createBuffer();this.flat=gl.createBuffer();
@@ -139,6 +141,7 @@ class ConeLayer implements CustomLayerInterface{
       // Read the shared Earth depth buffer, but never write translucent lines into it.
       gl.depthMask(false);gl.disable(gl.STENCIL_TEST);gl.disable(gl.CULL_FACE);
       gl.enable(gl.BLEND);gl.blendEquation(gl.FUNC_ADD);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+      gl.uniform1f(shader.u("u_opacity"),this.opacity);
       gl.uniform1f(shader.u("u_outline"),0);
       gl.bindBuffer(gl.ARRAY_BUFFER,globe?this.globeSurface:this.flatSurface);
       gl.vertexAttribPointer(shader.vertex,3,gl.FLOAT,false,16,0);
@@ -160,18 +163,20 @@ class ConeLayer implements CustomLayerInterface{
     this.programs.clear();this.vao=null;this.globe=null;this.flat=null;this.globeSurface=null;this.flatSurface=null;this.map=null;
   }
 }
-type Props={mapSession:MapSession|null;stations:GroundStation[];visible:boolean;rangeKm:number;stationId:number|null};
-export function GroundStationConeLayer({mapSession,stations,visible,rangeKm,stationId}:Props){
+type Props={mapSession:MapSession|null;stations:GroundStation[];visible:boolean;hiddenIds:number[];opacity:number};
+export function GroundStationConeLayer({mapSession,stations,visible,hiddenIds,opacity}:Props){
   const [status,setStatus]=useState<Report>(EMPTY);
   const ref=useRef<ConeLayer|null>(null);
-  const geometry=useMemo(()=>visible&&mapSession?buildConeGeometry(selectConeStations(stations,stationId).stations,rangeKm,mapSession.maplibre.EXTENT):null,[visible,mapSession,stations,rangeKm,stationId]);
+  const geometry=useMemo(()=>visible&&mapSession?buildConeGeometry(selectConeStations(stations,hiddenIds).stations,mapSession.maplibre.EXTENT):null,[visible,mapSession,stations,hiddenIds]);
   const geometryRef=useRef(geometry);
+  const opacityRef=useRef(opacity);
+  useEffect(()=>{opacityRef.current=opacity;ref.current?.setOpacity(opacity);},[opacity]);
   useEffect(()=>{geometryRef.current=geometry;if(geometry)ref.current?.update(geometry);},[geometry]);
   useEffect(()=>{
     if(!visible||!mapSession||!geometryRef.current)return;
     const map=mapSession.map;
     let active=true;
-    const layer=new ConeLayer(geometryRef.current,s=>{if(active)setStatus(s);});
+    const layer=new ConeLayer(geometryRef.current,s=>{if(active)setStatus(s);},opacityRef.current);
     ref.current=layer;
     try{if(map.getLayer(layer.id))map.removeLayer(layer.id);map.addLayer(layer);}
     catch(e){const error=e instanceof Error?e.message:String(e);queueMicrotask(()=>{if(active)setStatus({ready:false,vertices:0,error});});}

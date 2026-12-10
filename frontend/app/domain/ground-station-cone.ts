@@ -70,8 +70,9 @@ function clipTile(a:Vec,b:Vec):[Vec,Vec]|null{
   const at=(t:number)=>a.map((v,i)=>v+t*(b[i]-v)) as Vec;
   return [at(lo),at(hi)];
 }
-export function selectConeStations(stations:GroundStation[],stationId:number|null){
-  const enabled=stations.filter(s=>s.enabled&&(stationId===null||s.id===stationId));
+export function selectConeStations(stations:GroundStation[],hiddenIds:number[]){
+  const hidden=new Set(hiddenIds);
+  const enabled=stations.filter(s=>s.enabled&&!hidden.has(s.id));
   return {stations:enabled.slice(0,MAX_RENDERED_CONES),total:enabled.length};
 }
 // Each vertex carries normalized slant range so the renderer can fade the
@@ -112,13 +113,14 @@ function clipPolygon(input:SurfacePoint[],axis:0|1,bound:number,keepGreater:bool
   }
   return out;
 }
-export function buildConeGeometry(stations:GroundStation[],rangeKm:number,extent:number){
+export function buildConeGeometry(stations:GroundStation[],extent:number){
   const globe:number[]=[],flat:number[]=[],globeSurface:number[]=[],flatSurface:number[]=[];
   const append=(out:number[],a:Vec,b:Vec)=>out.push(a[0]*extent,a[1]*extent,a[2],b[0]*extent,b[1]*extent,b[2]);
   const appendSurface=(out:number[],vertices:SurfacePoint[])=>{
     for(const v of vertices)out.push(v[0]*extent,v[1]*extent,v[2],v[3]);
   };
   for(const station of stations.filter(s=>s.enabled).slice(0,MAX_RENDERED_CONES)){
+    const rangeKm=station.max_range_km;
     for(const [left,right] of coneSegments(station,rangeKm)){
       const a=mercator(left),b=mercator(right);
       append(globe,a,b);

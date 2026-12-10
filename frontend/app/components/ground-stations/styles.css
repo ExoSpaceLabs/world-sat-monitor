@@ -24,3 +24,5 @@
 .gs-cone-range{display:grid;grid-template-columns:1fr auto;gap:6px;color:#93acb6;font:10px ui-monospace,monospace;margin:10px 0}.gs-cone-range input,.gs-cone-range select{grid-column:1/-1;width:100%;accent-color:#59c8db}.gs-cone-range select{background:#06131b;color:var(--ink);border:1px solid var(--line);padding:5px}.gs-cone-status:not([hidden]){position:absolute;z-index:5;left:25px;top:75px;max-width:70%;color:#ffc580;background:#101d24;padding:8px;font:10px ui-monospace,monospace}
 
 .gs-form .gs-elevation-range{grid-column:1/-1;grid-template-columns:1fr auto;margin:5px 0}.gs-elevation-range output,.gs-cone-range output{color:#a6f1ff}.gs-elevation-hint{grid-column:1/-1}.gs-cone-range input[type=range]{cursor:pointer;min-height:24px;margin:0;padding:0}
+
+.gs-cone-choices{max-height:180px;overflow:auto;overflow-wrap:anywhere}

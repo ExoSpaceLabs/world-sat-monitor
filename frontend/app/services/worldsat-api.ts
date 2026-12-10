@@ -26,7 +26,8 @@ const DEFAULT_APP_SETTINGS: AppSettings = {
     ground_stations_visible: false,
     ground_station_names_visible: true,
     ground_station_cones_visible: false,
-    ground_station_cone_range_km: 1000,
+    ground_station_hidden_cone_ids: [],
+    ground_station_volume_opacity: 1,
   },
   orbit: {
     direction_vector_enabled: true,
@@ -135,7 +136,8 @@ function normalizeAppSettings(payload: AppSettingsWire): AppSettings {
       ground_stations_visible: map.ground_stations_visible === true,
       ground_station_names_visible: map.ground_station_names_visible !== false,
       ground_station_cones_visible: map.ground_station_cones_visible === true,
-      ground_station_cone_range_km: typeof map.ground_station_cone_range_km === "number" && Number.isFinite(map.ground_station_cone_range_km) ? Math.min(5000,Math.max(100,Math.round(map.ground_station_cone_range_km))) : 1000,
+      ground_station_hidden_cone_ids: Array.isArray(map.ground_station_hidden_cone_ids) ? [...new Set(map.ground_station_hidden_cone_ids.filter((id):id is number=>typeof id==="number"&&Number.isSafeInteger(id)&&id>0))] : [],
+      ground_station_volume_opacity: typeof map.ground_station_volume_opacity==="number"&&Number.isFinite(map.ground_station_volume_opacity)?Math.min(1,Math.max(0,map.ground_station_volume_opacity)):1,
     },
     orbit: {
       direction_vector_enabled: typeof orbit.direction_vector_enabled === "boolean" ? orbit.direction_vector_enabled : DEFAULT_APP_SETTINGS.orbit.direction_vector_enabled,

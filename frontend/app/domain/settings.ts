@@ -16,7 +16,8 @@ export type PersistentMapSettings = {
   ground_stations_visible: boolean;
   ground_station_names_visible: boolean;
   ground_station_cones_visible: boolean;
-  ground_station_cone_range_km: number;
+  ground_station_hidden_cone_ids: number[];
+  ground_station_volume_opacity: number;
 };
 
 export type OrbitTrackMode = "ground" | "orbit";
@@ -67,7 +68,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     ground_stations_visible: false,
     ground_station_names_visible: true,
     ground_station_cones_visible: false,
-    ground_station_cone_range_km: 1000,
+    ground_station_hidden_cone_ids: [],
+    ground_station_volume_opacity: 1,
   },
   orbit: {
     direction_vector_enabled: true,
