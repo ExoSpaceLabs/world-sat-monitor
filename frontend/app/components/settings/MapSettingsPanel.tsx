@@ -42,6 +42,7 @@ export function MapSettingsPanel({
 
   return (
     <div className="settings-tab-content" role="region" aria-label="Map settings">
+      <section>
         <h3>BASEMAP</h3>
         <div className="basemap-options">
           {(["dark", "street", "satellite"] as Basemap[]).map((mode) => (
