@@ -1,6 +1,6 @@
 "use client";
 
-import {useEffect, useMemo, useState, type FormEvent} from "react";
+import {useEffect, useMemo, useState, type FormEvent, type ReactNode} from "react";
 import type {CatalogGroupDefinition} from "../../domain/catalog-group";
 import type {Basemap} from "../../domain/types";
 import type {
@@ -65,11 +65,12 @@ type DetailsPanelProps = {
 
 type SatelliteManagerProps = {
   groups: SatelliteGroup[];
+  groundStations: ReactNode;
   onClose: () => void;
   onChanged?: () => void | Promise<void>;
 };
 
-type ManagerTab = "single" | "grouped";
+type ManagerTab = "single" | "grouped" | "ground";
 type CandidateActivityFilter = "all" | "active" | "inactive";
 type CandidateConstellationFilter = "all" | "constellation" | "not-constellation";
 
@@ -133,7 +134,7 @@ function matchesCandidateQuery(satellite: ManagedSatellite, query: string) {
   return values.some((value) => String(value).toLowerCase().includes(query));
 }
 
-export function SatelliteManager({groups, onClose, onChanged}: SatelliteManagerProps) {
+export function SatelliteManager({groups, groundStations, onClose, onChanged}: SatelliteManagerProps) {
   const [tab, setTab] = useState<ManagerTab>("single");
   const [satellites, setSatellites] = useState<ManagedSatellite[]>([]);
   const [groupedSatelliteIds, setGroupedSatelliteIds] = useState<Set<number>>(new Set());
@@ -581,10 +582,11 @@ export function SatelliteManager({groups, onClose, onChanged}: SatelliteManagerP
       <div className="sat-manager-tabs" role="tablist" aria-label="Manager mode">
         <button className={tab === "single" ? "active" : ""} type="button" role="tab" aria-selected={tab === "single"} onClick={() => setTab("single")}>SINGLE</button>
         <button className={tab === "grouped" ? "active" : ""} type="button" role="tab" aria-selected={tab === "grouped"} onClick={() => setTab("grouped")}>GROUPED</button>
+        <button className={tab === "ground" ? "active" : ""} type="button" role="tab" aria-selected={tab === "ground"} onClick={() => setTab("ground")}>GROUND STATIONS</button>
       </div>
-      {error && <div className="sat-manager-error" role="alert">{error}</div>}
+      {tab!=="ground"&&error && <div className="sat-manager-error" role="alert">{error}</div>}
 
-      {tab === "single" ? <>
+      {tab === "ground" ? groundStations : tab === "single" ? <>
         <form className="sat-catalog-search" onSubmit={searchCatalog}>
           <input value={catalogQuery} onChange={(event) => setCatalogQuery(event.target.value)} placeholder="Search name, NORAD or COSPAR" aria-label="Search satellite catalog" minLength={2}/>
           <button type="submit" disabled={catalogLoading || busyId !== null}>{catalogLoading ? "SEARCHING…" : "SEARCH CELESTRAK"}</button>
