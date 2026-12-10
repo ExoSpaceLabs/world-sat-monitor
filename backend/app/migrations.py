@@ -274,7 +274,7 @@ CREATE TABLE IF NOT EXISTS ground_stations (
     longitude_deg DOUBLE PRECISION NOT NULL CHECK (longitude_deg BETWEEN -180 AND 180),
     altitude_m DOUBLE PRECISION NOT NULL CHECK (altitude_m BETWEEN -1000 AND 100000),
     min_elevation_deg DOUBLE PRECISION NOT NULL DEFAULT 10 CHECK (min_elevation_deg BETWEEN 0 AND 90),
-    max_range_km INTEGER NOT NULL DEFAULT 1000 CHECK (max_range_km BETWEEN 100 AND 5000),
+    max_range_km BIGINT CHECK (max_range_km > 0 AND max_range_km <= 9007199254740991),
     enabled BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -301,7 +301,27 @@ def migrate_schema() -> bool:
             connection.execute(LEGACY_TO_ELEMENT_SET_SQL)
         connection.execute(CURRENT_SCHEMA_SQL)
         connection.execute(GROUND_STATIONS_SQL)
-        connection.execute("ALTER TABLE ground_stations ADD COLUMN IF NOT EXISTS max_range_km INTEGER NOT NULL DEFAULT 1000 CHECK (max_range_km BETWEEN 100 AND 5000)")
+        # Existing GS-01/02 records had no configured range; preserve the
+        # GS-03 legacy migration default if upgrading directly from that schema.
+        connection.execute("ALTER TABLE ground_stations ADD COLUMN IF NOT EXISTS max_range_km BIGINT DEFAULT 1000")
+        connection.execute("ALTER TABLE ground_stations ALTER COLUMN max_range_km DROP NOT NULL, ALTER COLUMN max_range_km DROP DEFAULT")
+        connection.execute("""DO $migration$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='ground_stations'::regclass
+               AND conname='ground_stations_max_range_km_check' AND
+               pg_get_constraintdef(oid) NOT LIKE '%9007199254740991%') THEN
+        ALTER TABLE ground_stations DROP CONSTRAINT ground_stations_max_range_km_check;
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public'
+               AND table_name='ground_stations' AND column_name='max_range_km' AND data_type<>'bigint') THEN
+        ALTER TABLE ground_stations ALTER COLUMN max_range_km TYPE BIGINT;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='ground_stations'::regclass
+                   AND conname='ground_stations_max_range_km_check') THEN
+        ALTER TABLE ground_stations ADD CONSTRAINT ground_stations_max_range_km_check
+            CHECK (max_range_km > 0 AND max_range_km <= 9007199254740991);
+    END IF;
+END $migration$""")
         connection.commit()
         return migrated_legacy
 
