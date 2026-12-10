@@ -22,6 +22,8 @@ class MapSettings(BaseModel):
     shadow_opacity: float = Field(default=0.70, ge=0.0, le=1.0)
     debug: bool = False
     time_scale: float = Field(default=1.0, ge=0.0, le=360.0)
+    ground_stations_visible: bool = False
+    ground_station_names_visible: bool = True
 
 
 class OrbitPathSettings(BaseModel):

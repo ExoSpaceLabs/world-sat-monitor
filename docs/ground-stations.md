@@ -1,0 +1,31 @@
+# Ground stations (v1.3 development)
+
+GS-01/02 (#46): separate registry and independently togglable surface markers for
+Single and Group display. The dedicated topbar panel owns CRUD, station enable
+state, marker and label preferences. Preferences persist via existing application
+settings; station records persist in PostgreSQL (Compose) or guest-scoped D1
+(Sites; 200-station cap). No default fictitious ground stations are inserted.
+
+API: GET/POST /api/v1/ground-stations; GET/PUT/DELETE /api/v1/ground-stations/{id}.
+POST/PUT accept name, latitude_deg [-90,90], longitude_deg [-180,180] (180
+canonicalized to -180), altitude_m [-1000,100000] WGS84 ellipsoid height,
+min_elevation_deg [0,90] (default 10) and enabled (default true).
+PUT replaces the entire record. IDs stable; deletion explicit. No communication
+claim is made. Markers are cyan diamonds on the map surface, not altitude
+markers; disabled stations are retained but hidden. Station names and marker
+visibility are independent persisted display preferences (markers off by default).
+
+GS-03 (#52): visibility cones (geometric minimum-elevation mask, not RF beam).
+GS-04 (#53): backend-calculated geometric visibility and contact lines.
+GS-05 (#47): predicted pass windows and reusable contact analysis data.
+GS-06 (#48): networks/contact planning. #50: analysis dashboard.
+
+Testing: backend validation, additive migrations, D1 guest isolation/CRUD, real
+browser management and marker toggles, settings persistence and mobile controls.
+Native GPU verification of occlusion, polar/dateline rendering and live basemaps
+is still required before release; the browser test does not qualify every pixel.
+
+Station activation is an explicit per-row ENABLE/DISABLE action, persisted immediately
+on successful API response; editing coordinates or elevation is separate. The creation
+form can create a disabled station. Global marker visibility never modifies station
+activation. Activation errors leave the last confirmed state visible.

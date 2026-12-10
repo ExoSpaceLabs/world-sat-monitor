@@ -1,0 +1,21 @@
+import unittest
+from pydantic import ValidationError
+from app.ground_stations_api import GroundStationInput
+
+
+class GroundStationTests(unittest.TestCase):
+    def test_bounds_defaults_and_dateline(self):
+        value = GroundStationInput(name="  QA  ", latitude_deg=90, longitude_deg=180, altitude_m=0)
+        self.assertEqual(value.name, "QA")
+        self.assertEqual(value.longitude_deg, -180)
+        self.assertEqual(value.min_elevation_deg, 10)
+        self.assertTrue(value.enabled)
+
+    def test_invalid_values(self):
+        base = dict(name="QA", latitude_deg=0, longitude_deg=0, altitude_m=0)
+        for key, value in [("name", " "), ("latitude_deg", 91), ("longitude_deg", -181),
+                           ("altitude_m", float("nan")), ("altitude_m", 100001),
+                           ("min_elevation_deg", -1), ("min_elevation_deg", 91),
+                           ("latitude_deg", True), ("enabled", "true")]:
+            with self.subTest(key=key, value=value), self.assertRaises(ValidationError):
+                GroundStationInput(**{**base, key: value})

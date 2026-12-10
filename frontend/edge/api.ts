@@ -337,6 +337,28 @@ async function catalogSearch(ctx: Context, query: string) {
   return results;
 }
 
+function groundStationInput(data: Row) {
+  const keys = ["name","latitude_deg","longitude_deg","altitude_m","min_elevation_deg","enabled"];
+  if (Object.keys(data).some(key=>!keys.includes(key))) return error(422,"Unknown ground station field");
+  if (typeof data.name !== "string") return error(422,"Station name must be a string");
+  const name = validateName(data.name);
+  const number = (key: string, min: number, max: number, fallback?: number) => {
+    const value = data[key] === undefined ? fallback : data[key];
+    if (typeof value !== "number" || !Number.isFinite(value) || value<min || value>max)
+      return error(422,`${key} must be a number in [${min}, ${max}]`);
+    return value;
+  };
+  const enabled = data.enabled === undefined ? true : data.enabled;
+  if (typeof enabled !== "boolean") return error(422,"enabled must be boolean");
+  const longitude = number("longitude_deg",-180,180);
+  return [name,number("latitude_deg",-90,90),longitude===180?-180:longitude,
+    number("altitude_m",-1000,100000),number("min_elevation_deg",0,90,10),enabled?1:0];
+}
+function groundStationPayload(row: Row) {
+  const {visitor_id: _owner, ...record} = row;
+  void _owner;
+  return {...record,enabled:Boolean(record.enabled)};
+}
 async function handle(ctx: Context): Promise<Response> {
   const {db,visitor,request} = ctx, url = new URL(request.url), method = request.method;
   const pathname = url.pathname;
@@ -351,6 +373,37 @@ async function handle(ctx: Context): Promise<Response> {
     {name:"mock",enabled:true,kind:"synthetic",supports_single_fetch:true,supports_group_fetch:false,supports_catalog:false},
     {name:"celestrak",enabled:true,kind:"external",supports_single_fetch:true,supports_group_fetch:true,supports_catalog:true},
   ]});
+
+  if (a === "ground-stations" && action.length <= 2) {
+    if (!id && method === "GET") return response({ground_stations:(await rows(db,
+      "SELECT * FROM sites_ground_stations WHERE visitor_id=? ORDER BY name,id",visitor)).map(groundStationPayload)});
+    if (!id && method === "POST") {
+      const values = groundStationInput(await body(ctx)), now = iso();
+      // Guard the guest cap within the same SQL statement as the insert.
+      const created = await one(db,`INSERT INTO sites_ground_stations(visitor_id,name,latitude_deg,longitude_deg,altitude_m,min_elevation_deg,enabled,created_at,updated_at)
+        SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM sites_ground_stations WHERE visitor_id=?)<200 RETURNING *`,
+        visitor,...values,now,now,visitor);
+      if (!created) return error(429,"Demo ground station limit reached");
+      return response(groundStationPayload(created),201);
+    }
+    if (id && !/^\d+$/.test(id)) return error(404,"Ground station not found");
+    if (id && method === "GET") {
+      const record = await one(db,"SELECT * FROM sites_ground_stations WHERE id=? AND visitor_id=?",id,visitor);
+      return record ? response(groundStationPayload(record)) : error(404,"Ground station not found");
+    }
+    if (id && method === "PUT") {
+      const values = groundStationInput(await body(ctx));
+      const record = await one(db,`UPDATE sites_ground_stations SET name=?,latitude_deg=?,longitude_deg=?,altitude_m=?,min_elevation_deg=?,enabled=?,updated_at=?
+        WHERE id=? AND visitor_id=? RETURNING *`,...values,iso(),id,visitor);
+      return record ? response(groundStationPayload(record)) : error(404,"Ground station not found");
+    }
+    if (id && method === "DELETE") {
+      checkWrite(ctx);
+      const record = await one(db,"DELETE FROM sites_ground_stations WHERE id=? AND visitor_id=? RETURNING id",id,visitor);
+      return record ? empty() : error(404,"Ground station not found");
+    }
+    return error(405,"Unsupported ground station operation");
+  }
 
   if (a === "settings") {
     if (method === "GET") {

@@ -24,3 +24,16 @@ CREATE INDEX IF NOT EXISTS ix_propagation_jobs_status_requested ON propagation_j
 CREATE UNIQUE INDEX IF NOT EXISTS ux_propagation_jobs_active_element ON propagation_jobs (element_set_id) WHERE status IN ('pending', 'running');
 CREATE TABLE IF NOT EXISTS prediction_error_daily (id BIGSERIAL PRIMARY KEY, satellite_id BIGINT NOT NULL REFERENCES satellites(id) ON DELETE CASCADE, evaluated_run_id UUID NOT NULL REFERENCES propagation_runs(id) ON DELETE CASCADE, reference_element_set_id BIGINT REFERENCES orbital_element_sets(id) ON DELETE SET NULL, horizon_day SMALLINT NOT NULL CHECK (horizon_day BETWEEN 1 AND 30), mean_error_km DOUBLE PRECISION NOT NULL CHECK (mean_error_km >= 0), rms_error_km DOUBLE PRECISION NOT NULL CHECK (rms_error_km >= 0), p95_error_km DOUBLE PRECISION NOT NULL CHECK (p95_error_km >= 0), max_error_km DOUBLE PRECISION NOT NULL CHECK (max_error_km >= 0), sample_count INTEGER NOT NULL CHECK (sample_count >= 0), evaluated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), reference_kind TEXT NOT NULL DEFAULT 'orbital_element_set', UNIQUE (evaluated_run_id, horizon_day));
 CREATE INDEX IF NOT EXISTS ix_prediction_error_satellite_horizon ON prediction_error_daily (satellite_id, horizon_day, evaluated_at DESC);
+
+
+CREATE TABLE IF NOT EXISTS ground_stations (
+    id BIGSERIAL PRIMARY KEY,
+    name TEXT NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 128),
+    latitude_deg DOUBLE PRECISION NOT NULL CHECK (latitude_deg BETWEEN -90 AND 90),
+    longitude_deg DOUBLE PRECISION NOT NULL CHECK (longitude_deg BETWEEN -180 AND 180),
+    altitude_m DOUBLE PRECISION NOT NULL CHECK (altitude_m BETWEEN -1000 AND 100000),
+    min_elevation_deg DOUBLE PRECISION NOT NULL DEFAULT 10 CHECK (min_elevation_deg BETWEEN 0 AND 90),
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

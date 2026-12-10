@@ -266,6 +266,21 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_propagation_jobs_active_element
 """
 
 
+GROUND_STATIONS_SQL = r"""
+CREATE TABLE IF NOT EXISTS ground_stations (
+    id BIGSERIAL PRIMARY KEY,
+    name TEXT NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 128),
+    latitude_deg DOUBLE PRECISION NOT NULL CHECK (latitude_deg BETWEEN -90 AND 90),
+    longitude_deg DOUBLE PRECISION NOT NULL CHECK (longitude_deg BETWEEN -180 AND 180),
+    altitude_m DOUBLE PRECISION NOT NULL CHECK (altitude_m BETWEEN -1000 AND 100000),
+    min_elevation_deg DOUBLE PRECISION NOT NULL DEFAULT 10 CHECK (min_elevation_deg BETWEEN 0 AND 90),
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+"""
+
+
 def migrate_schema() -> bool:
     """Apply legacy conversion and additive worker/application schema updates.
 
@@ -284,6 +299,7 @@ def migrate_schema() -> bool:
         if migrated_legacy:
             connection.execute(LEGACY_TO_ELEMENT_SET_SQL)
         connection.execute(CURRENT_SCHEMA_SQL)
+        connection.execute(GROUND_STATIONS_SQL)
         connection.commit()
         return migrated_legacy
 

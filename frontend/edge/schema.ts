@@ -32,6 +32,19 @@ CREATE TABLE IF NOT EXISTS sites_satellites (
   UNIQUE(visitor_id, norad_id)
 );
 CREATE INDEX IF NOT EXISTS sites_satellites_owner ON sites_satellites(visitor_id);
+CREATE TABLE IF NOT EXISTS sites_ground_stations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  visitor_id TEXT NOT NULL REFERENCES sites_visitors(id) ON DELETE CASCADE,
+  name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 128),
+  latitude_deg REAL NOT NULL CHECK (latitude_deg BETWEEN -90 AND 90),
+  longitude_deg REAL NOT NULL CHECK (longitude_deg BETWEEN -180 AND 180),
+  altitude_m REAL NOT NULL CHECK (altitude_m BETWEEN -1000 AND 100000),
+  min_elevation_deg REAL NOT NULL CHECK (min_elevation_deg BETWEEN 0 AND 90),
+  enabled INTEGER NOT NULL CHECK (enabled IN (0,1)),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sites_ground_stations_owner ON sites_ground_stations(visitor_id);
 CREATE TABLE IF NOT EXISTS sites_groups (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   visitor_id TEXT NOT NULL REFERENCES sites_visitors(id) ON DELETE CASCADE,

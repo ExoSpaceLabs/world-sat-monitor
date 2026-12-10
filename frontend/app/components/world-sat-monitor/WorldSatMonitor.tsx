@@ -5,6 +5,10 @@ import {SpaceBackground} from "../background/SpaceBackground";
 import {DayNightLayer, type ShadowDebugState} from "../day-night/DayNightLayer";
 import {GlobeMap} from "../globe/GlobeMap";
 import {GroupPanel} from "../groups/GroupPanel";
+import {GroundStationLayer} from "../ground-stations/GroundStationLayer";
+import {GroundStationPanel} from "../ground-stations/GroundStationPanel";
+import type {GroundStation} from "../../domain/ground-station";
+import {listGroundStations} from "../../services/ground-stations-api";
 import {GroupSatelliteLayer} from "../groups/GroupSatelliteLayer";
 import {OrbitSettingsPanel} from "../satellite/OrbitSettingsPanel";
 import type {OrbitDebugState} from "../satellite/OrbitTrackLayer";
@@ -82,6 +86,11 @@ export function WorldSatMonitor() {
   const [satelliteManagerOpen, setSatelliteManagerOpen] = useState(false);
   const [mapSettingsOpen, setMapSettingsOpen] = useState(false);
   const [orbitSettingsOpen, setOrbitSettingsOpen] = useState(false);
+  const [groundStationsOpen,setGroundStationsOpen] = useState(false);
+  const [groundStations,setGroundStations] = useState<GroundStation[]>([]);
+  const [groundStationsLoaded,setGroundStationsLoaded] = useState(false);
+  const [groundStationsError,setGroundStationsError] = useState<string|null>(null);
+  const [groundStationsRefresh,setGroundStationsRefresh] = useState(0);
   const [mapState, setMapState] = useState<MapState>("loading");
   const [mapSession, setMapSession] = useState<MapSession | null>(null);
   const [basemap, setBasemap] = useState<Basemap>(DEFAULT_BASEMAP);
@@ -367,6 +376,15 @@ export function WorldSatMonitor() {
     return () => { cancelled = true; window.clearInterval(interval); };
   }, [appSettings.orbit.path.history_minutes, appSettings.orbit.path.prediction_hours, appSettings.orbit.path.refresh_seconds, appSettings.orbit.path.resolution_seconds, displayedSatelliteNoradId, pathActive, settingsLoaded]);
 
+  useEffect(()=>{
+    if(!settingsLoaded || (!groundStationsOpen && !appSettings.map.ground_stations_visible)) return;
+    let cancelled=false;
+    void listGroundStations().then(stations=>{
+      if(!cancelled){setGroundStations(stations);setGroundStationsLoaded(true);setGroundStationsError(null);}
+    }).catch(error=>{if(!cancelled)setGroundStationsError(error instanceof Error?error.message:String(error));});
+    return ()=>{cancelled=true;};
+  },[settingsLoaded,groundStationsOpen,appSettings.map.ground_stations_visible,groundStationsRefresh]);
+
   const solarState = useMemo(() => getSolarState(now), [now]);
   const persistMapSettings = useCallback((patch: Partial<AppSettings["map"]>) => {
     updateSettings({...appSettings, map: {...appSettings.map, ...patch}});
@@ -442,6 +460,7 @@ export function WorldSatMonitor() {
     setSatelliteManagerOpen(false);
     setOrbitSettingsOpen(false);
     setMapSettingsOpen(false);
+    setGroundStationsOpen(false);
   }, [displayTarget.kind, selectDisplayedSatellite]);
   const handleGroupMode = useCallback(() => {
     if (displayTarget.kind === "satellite" && lastGroupIdRef.current !== null && satelliteGroups.some((group) => group.id === lastGroupIdRef.current)) {
@@ -451,6 +470,7 @@ export function WorldSatMonitor() {
     setSatelliteManagerOpen(false);
     setOrbitSettingsOpen(false);
     setMapSettingsOpen(false);
+    setGroundStationsOpen(false);
   }, [displayTarget.kind, handleGroupDisplay, satelliteGroups]);
 
   const rotationLabel = followSatellite && displayTarget.kind === "satellite"
@@ -475,10 +495,11 @@ export function WorldSatMonitor() {
             <button className={`settings-trigger mode-trigger ${displayTarget.kind === "satellite" && objectsOpen ? "active" : ""}`} onClick={handleSingleMode} aria-expanded={objectsOpen}><i/><span>SINGLE</span></button>
             <button className={`settings-trigger mode-trigger ${displayTarget.kind === "group" && groupsOpen ? "active" : ""}`} onClick={handleGroupMode} aria-expanded={groupsOpen}><i/><span>GROUP</span></button>
           </div>
-          <button className={`settings-trigger ${detailsOpen ? "active" : ""}`} onClick={() => setDetailsOpen((open) => !open)} aria-expanded={detailsOpen} aria-label="Toggle display details"><i/><span>DETAILS</span></button>
-          <button className={`settings-trigger ${satelliteManagerOpen ? "active" : ""}`} onClick={() => { setSatelliteManagerOpen((open) => !open); setObjectsOpen(false); setGroupsOpen(false); setDetailsOpen(false); setOrbitSettingsOpen(false); setMapSettingsOpen(false); }} aria-expanded={satelliteManagerOpen} aria-label="Open object manager"><i/><span>MANAGER</span></button>
-          <button className={`settings-trigger ${orbitSettingsOpen ? "active" : ""}`} onClick={() => { setOrbitSettingsOpen((open) => !open); setObjectsOpen(false); setGroupsOpen(false); setDetailsOpen(false); setSatelliteManagerOpen(false); setMapSettingsOpen(false); }} aria-expanded={orbitSettingsOpen} aria-label="Open orbital settings"><i/><span>ORBITAL SETTINGS</span></button>
-          <button className={`settings-trigger ${mapSettingsOpen ? "active" : ""}`} onClick={() => { setMapSettingsOpen((open) => !open); setObjectsOpen(false); setGroupsOpen(false); setDetailsOpen(false); setSatelliteManagerOpen(false); setOrbitSettingsOpen(false); }} aria-expanded={mapSettingsOpen} aria-label="Open map settings"><i/><span>MAP SETTINGS</span></button>
+          <button className={`settings-trigger ${detailsOpen ? "active" : ""}`} onClick={() => {setDetailsOpen((open) => !open);setGroundStationsOpen(false);}} aria-expanded={detailsOpen} aria-label="Toggle display details"><i/><span>DETAILS</span></button>
+          <button className={`settings-trigger ${satelliteManagerOpen ? "active" : ""}`} onClick={() => { setSatelliteManagerOpen((open) => !open); setObjectsOpen(false); setGroupsOpen(false); setDetailsOpen(false); setOrbitSettingsOpen(false); setMapSettingsOpen(false); setGroundStationsOpen(false); }} aria-expanded={satelliteManagerOpen} aria-label="Open object manager"><i/><span>MANAGER</span></button>
+          <button className={`settings-trigger ${orbitSettingsOpen ? "active" : ""}`} onClick={() => { setOrbitSettingsOpen((open) => !open); setObjectsOpen(false); setGroupsOpen(false); setDetailsOpen(false); setSatelliteManagerOpen(false); setMapSettingsOpen(false); setGroundStationsOpen(false); }} aria-expanded={orbitSettingsOpen} aria-label="Open orbital settings"><i/><span>ORBITAL SETTINGS</span></button>
+          <button className={`settings-trigger ${mapSettingsOpen ? "active" : ""}`} onClick={() => { setMapSettingsOpen((open) => !open); setObjectsOpen(false); setGroupsOpen(false); setDetailsOpen(false); setSatelliteManagerOpen(false); setOrbitSettingsOpen(false); setGroundStationsOpen(false); }} aria-expanded={mapSettingsOpen} aria-label="Open map settings"><i/><span>MAP SETTINGS</span></button>
+          <button className={`settings-trigger ground-station-trigger ${groundStationsOpen?"active":""}`} aria-expanded={groundStationsOpen} aria-label="Open ground stations" onClick={()=>{setGroundStationsOpen(open=>!open);setObjectsOpen(false);setGroupsOpen(false);setDetailsOpen(false);setSatelliteManagerOpen(false);setOrbitSettingsOpen(false);setMapSettingsOpen(false);}}><i/><span>GROUND STATIONS</span></button>
         </div>
       </header>
       <section className="viewport">
@@ -486,11 +507,13 @@ export function WorldSatMonitor() {
         <GlobeMap basemap={basemap} followSatellite={displayTarget.kind === "satellite" && followSatellite && selectedPositionReady} resetKey={resetKey} satellite={satellite} themeBaseColor={appSettings.map.themed_base_color} themeContrast={appSettings.map.themed_contrast} timeResetKey={timeResetKey} timeScale={timeScale} onMapSession={setMapSession} onMapState={setMapState} onOrientationChange={setOrientation} onRotationChange={handleRotationChange}>
           <DayNightLayer enabled={scene.spaceEnvironment} mapSession={mapSession} onDebugState={handleShadowDebugChange} opacity={scene.shadowOpacity} solarState={solarState}/>
         </GlobeMap>
+        <GroundStationLayer mapSession={mapSession} stations={groundStations} visible={appSettings.map.ground_stations_visible} names={appSettings.map.ground_station_names_visible}/>
         <GroupSatelliteLayer mapSession={mapSession} positions={visibleGroupPositions} selectedNoradId="" settings={appSettings.group_orbit} onSelect={handleDisplayedSatelliteChange}/>
         {selectedPositionReady && <SatelliteLayer mapSession={mapSession} satellite={satellite} track={pathActive ? satelliteTrack : []} selected onSelect={handleSatelliteSelect} onDebugState={handleOrbitDebugChange}/>} 
         <div className="eyebrow">ORBITAL VIEW / EARTH DETAIL</div>
         <div className="coordinates">{formatCoordinate(orientation.latitude, "N", "S")}&nbsp;&nbsp; {formatCoordinate(orientation.longitude, "E", "W")}&nbsp;&nbsp; Z{orientation.zoom.toFixed(1)}</div>
         {scene.debug && <aside className="debug-overlay" data-layer="debug-overlay" aria-label="Scene debug telemetry"><strong>SCENE DEBUG</strong><dl><div><dt>SIM UTC</dt><dd>{now.toISOString()}</dd></div><div><dt>DISPLAY MODE</dt><dd>{displayTarget.kind.toUpperCase()}</dd></div><div><dt>TIME SCALE</dt><dd>{timeScale}×</dd></div><div><dt>EARTH ROT</dt><dd>{orientation.earthRotationDegrees.toFixed(3)}°</dd></div><div><dt>CAMERA FRAME</dt><dd>{orientation.cameraLockedToEarth ? "EARTH-LOCKED" : "INERTIAL"}</dd></div><div><dt>MAP PROJECTION</dt><dd>{mapProjection.toUpperCase()}</dd></div><div><dt>SUBSOLAR LON</dt><dd>{solarState.longitude.toFixed(3)}°</dd></div><div><dt>SUN RA (ECI)</dt><dd>{solarState.rightAscension.toFixed(3)}°</dd></div><div><dt>CAMERA / SUN Δ</dt><dd>{cameraSunDelta.toFixed(3)}°</dd></div><div><dt>SHADOW RENDER</dt><dd className={shadowDebug.ready ? "ok" : "bad"}>{shadowDebug.ready ? "READY" : "MISSING"}</dd></div><div><dt>SHADOW MESH</dt><dd>{shadowDebug.triangleCount} TRIANGLES</dd></div><div><dt>ORBIT RENDER</dt><dd className={displayTarget.kind === "group" || orbitDebug.ready ? "ok" : "bad"}>{displayTarget.kind === "group" ? `GROUP ${appSettings.group_orbit.marker_placement.toUpperCase()}` : orbitDebug.ready ? "READY" : "MISSING"}</dd></div><div><dt>ORBIT SHADER</dt><dd>{displayTarget.kind === "group" ? "N/A" : orbitDebug.shaderVariant.toUpperCase()}</dd></div><div><dt>ORBIT VERTICES</dt><dd>{displayTarget.kind === "group" ? "N/A" : `${orbitDebug.historyVertices} H · ${orbitDebug.predictionVertices} P · ${orbitDebug.headingVertices} V`}</dd></div><div><dt>ORBIT ERROR</dt><dd className={orbitDebug.error ? "bad" : ""}>{displayTarget.kind === "group" ? "--" : orbitDebug.error ?? "--"}</dd></div><div><dt>SAT ALTITUDE</dt><dd>{displayTarget.kind === "group" ? "--" : `${satellite.altitude.toFixed(1)} km · ${(altitudeRatio * 100).toFixed(2)}% R⊕`}</dd></div><div><dt>GROUP MARKERS</dt><dd>{visibleGroupPositions.length}</dd></div><div><dt>PATH POINTS</dt><dd>{pathActive ? satelliteTrack.length : 0}</dd></div><div><dt>PATH STEP</dt><dd>{pathActive && effectivePathResolution ? `${effectivePathResolution} s` : "--"}</dd></div></dl></aside>}
+        {groundStationsOpen && <GroundStationPanel stations={groundStations} visible={appSettings.map.ground_stations_visible} names={appSettings.map.ground_station_names_visible} loaded={groundStationsLoaded} loadError={groundStationsError} onVisibility={value=>persistMapSettings({ground_stations_visible:value})} onNames={value=>persistMapSettings({ground_station_names_visible:value})} onSaved={station=>setGroundStations(current=>[...current.filter(s=>s.id!==station.id),station].sort((a,b)=>a.name.localeCompare(b.name)))} onDeleted={id=>setGroundStations(current=>current.filter(s=>s.id!==id))} onRefresh={()=>setGroundStationsRefresh(n=>n+1)} onClose={()=>setGroundStationsOpen(false)}/>}
         {mapSettingsOpen && <MapSettingsPanel basemap={basemap} scene={scene} themeBaseColor={appSettings.map.themed_base_color} themeContrast={appSettings.map.themed_contrast} timeScale={timeScale} onBasemapChange={handleBasemapChange} onDebugChange={handleDebugChange} onEnvironmentChange={handleEnvironmentChange} onShadowOpacityChange={handleShadowOpacityChange} onThemeBaseColorChange={handleThemeBaseColorChange} onThemeContrastChange={handleThemeContrastChange} onTimeReset={handleTimeReset} onTimeScaleChange={handleTimeScaleChange} onReset={handleMapSettingsReset} onClose={() => setMapSettingsOpen(false)}/>} 
         {orbitSettingsOpen && <OrbitSettingsPanel displayMode={displayTarget.kind} singleSettings={appSettings.orbit} groupSettings={appSettings.group_orbit} effectivePathResolution={displayTarget.kind === "satellite" && pathActive ? effectivePathResolution : null} onSingleChange={handleSingleOrbitSettingsChange} onGroupChange={handleGroupOrbitSettingsChange} onReset={handleOrbitSettingsReset} onClose={() => setOrbitSettingsOpen(false)}/>} 
         {satelliteManagerOpen && <SatelliteManager groups={satelliteGroups} onClose={() => setSatelliteManagerOpen(false)} onChanged={refreshCatalogState}/>} 

@@ -13,6 +13,8 @@ export type PersistentMapSettings = {
   shadow_opacity: number;
   debug: boolean;
   time_scale: number;
+  ground_stations_visible: boolean;
+  ground_station_names_visible: boolean;
 };
 
 export type OrbitTrackMode = "ground" | "orbit";
@@ -60,6 +62,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     shadow_opacity: 0.7,
     debug: false,
     time_scale: 1,
+    ground_stations_visible: false,
+    ground_station_names_visible: true,
   },
   orbit: {
     direction_vector_enabled: true,
