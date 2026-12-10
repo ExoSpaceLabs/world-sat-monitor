@@ -103,3 +103,9 @@ The globe host exposes the installed basemap derived from actual map sources.
 The mixed-sector regression delays settings hydration, verifies persisted
 Street/volume preferences, requires a Street tile response after reload, and
 checks the installed source and restored cone readiness before switching back.
+
+SSR compatibility correction: retain the GlobeMap shell in initial HTML;
+wait for settingsReady inside the MapLibre construction effect instead of
+conditionally mounting the entire component. Synchronize desired preferences
+before initialization. The existing SSR regression remains intact and now
+checks the loading-state host without a prematurely created WebGL canvas.

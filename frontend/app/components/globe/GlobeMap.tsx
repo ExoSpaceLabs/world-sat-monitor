@@ -26,6 +26,7 @@ type RotationReason = "active" | "follow" | "zoom";
 
 type GlobeMapProps = {
   basemap: Basemap;
+  settingsReady: boolean;
   children?: ReactNode;
   followSatellite: boolean;
   resetKey: number;
@@ -76,6 +77,7 @@ function makeAtmosphereTransparent(map: MapLibreMap) {
 
 export function GlobeMap({
   basemap,
+  settingsReady,
   children,
   followSatellite,
   resetKey,
@@ -112,7 +114,18 @@ export function GlobeMap({
     callbacksRef.current = {onMapSession, onMapState, onOrientationChange, onRotationChange};
   }, [onMapSession, onMapState, onOrientationChange, onRotationChange]);
 
+  // Keep the SSR globe shell mounted. Capture hydrated preferences before
+  // the construction effect runs, including settings arriving during import.
   useEffect(() => {
+    if (!mapRef.current) {
+      basemapRef.current = basemap;
+      themeBaseColorRef.current = themeBaseColor;
+      themeContrastRef.current = themeContrast;
+    }
+  }, [basemap, themeBaseColor, themeContrast, settingsReady]);
+
+  useEffect(() => {
+    if (!settingsReady) return;
     let disposed = false;
     let map: MapLibreMap | null = null;
     let animationFrame = 0;
@@ -309,7 +322,7 @@ export function GlobeMap({
       mapRef.current = null;
       maplibreRef.current = null;
     };
-  }, []);
+  }, [settingsReady]);
 
   useEffect(() => {
     const map = mapRef.current;

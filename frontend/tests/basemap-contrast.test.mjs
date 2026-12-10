@@ -146,7 +146,10 @@ test("basemap replacement invalidates custom layer sessions and avoids style dif
 test("globe construction waits for persisted settings and exposes the installed basemap",async()=>{
   const monitor=await source(new URL("../app/components/world-sat-monitor/WorldSatMonitor.tsx",import.meta.url));
   const globe=await source(globeMapUrl);
-  assert.match(monitor,/\{settingsLoaded && <GlobeMap basemap=\{basemap\}/);
+  assert.match(monitor,/<GlobeMap settingsReady=\{settingsLoaded\} basemap=\{basemap\}/);
+  assert.match(globe,/if \(!settingsReady\) return;/);
+  assert.ok(globe.indexOf("if (!settingsReady) return;")<globe.indexOf("new maplibre.Map"));
+  assert.match(globe,/\}, \[settingsReady\]\);/);
   assert.match(globe,/dataset\.activeBasemap = actualBasemap/);
   assert.match(globe,/map\.getSource\("osm-standard"\) \? "street"/);
 });
