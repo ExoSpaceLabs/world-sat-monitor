@@ -29,17 +29,18 @@ class StationGeometry:
     longitude_deg: float
     altitude_m: float
     min_elevation_deg: float
-    max_range_km: float
+    max_range_km: float | None
     enabled: bool = True
 
     def __post_init__(self) -> None:
         for value, lower, upper in (
             (self.latitude_deg, -90, 90), (self.longitude_deg, -180, 180),
             (self.altitude_m, -1000, 100000), (self.min_elevation_deg, 0, 90),
-            (self.max_range_km, 100, 5000),
         ):
             if not math.isfinite(value) or not lower <= value <= upper:
                 raise ValueError("Invalid ground station geometry")
+        if self.max_range_km is not None and (not math.isfinite(self.max_range_km) or not 0 < self.max_range_km <= 9007199254740991):
+            raise ValueError("Invalid nominal slant range")
 
 
 @dataclass(frozen=True)
@@ -119,7 +120,7 @@ def evaluate_visibility(
         reason = "earth_obstructed"
     elif elevation + 1e-9 < station.min_elevation_deg:
         reason = "below_elevation_mask"
-    elif distance > station.max_range_km + 1e-9:
+    elif station.max_range_km is not None and distance > station.max_range_km + 1e-9:
         reason = "beyond_nominal_range"
     else:
         reason = "visible"

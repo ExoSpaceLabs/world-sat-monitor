@@ -58,3 +58,13 @@ class GroundStationVisibilityTests(unittest.TestCase):
         self.assertIsNone(evaluate_visibility(self.station, target, (math.nan, 0, 0)).range_rate_km_s)
         with self.assertRaises(ValueError):
             replace(self.station, min_elevation_deg=91)
+
+    def test_unlimited_and_geostationary_range(self):
+        geo = CartesianState(self.a + 35786, 0, 0)
+        self.assertEqual(evaluate_visibility(replace(self.station,max_range_km=5000),geo).reason,"beyond_nominal_range")
+        self.assertTrue(evaluate_visibility(replace(self.station,max_range_km=35786),geo).visible)
+        self.assertTrue(evaluate_visibility(replace(self.station,max_range_km=None),geo).visible)
+        self.assertTrue(evaluate_visibility(replace(self.station,max_range_km=None),CartesianState(self.a+384400,0,0)).visible)
+        self.assertEqual(evaluate_visibility(replace(self.station,max_range_km=None),CartesianState(-self.a-500,0,0)).reason,"earth_obstructed")
+        with self.assertRaises(ValueError):
+            replace(self.station,max_range_km=0)
