@@ -9,6 +9,7 @@ export function GroundStationSettings({stations,visible,names,cones,hiddenIds,op
     <section><h3>VISUALIZATION</h3>
       <label className="gs-toggle"><input type="checkbox" checked={visible} onChange={e=>onVisibility(e.target.checked)}/> Station markers</label>
       <label className="gs-toggle"><input type="checkbox" checked={names} onChange={e=>onNames(e.target.checked)}/> Station names</label>
+      <p className="gs-note">Turning off station markers also hides station names. Visibility volumes remain independently controlled and may still be visible without markers or names.</p>
       <label className="gs-toggle"><input type="checkbox" checked={cones} onChange={e=>onCones(e.target.checked)}/> Visibility cones</label>
       <label className="gs-cone-range">Volume opacity <output>{Math.round(opacity*100)}%</output><input aria-label="Volume opacity" type="range" min={0} max={1} step={0.05} value={opacity} onChange={e=>onOpacity(Number(e.target.value))}/></label>
       <h3>INDIVIDUAL VISIBILITY VOLUMES</h3>

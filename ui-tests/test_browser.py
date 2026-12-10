@@ -550,6 +550,7 @@ class BrowserSmokeTests(unittest.TestCase):
             panel = self._settings("GROUND STATIONS")
             self.page.wait_for_timeout(350)
             before = self._capture_globe("cone-off")
+            expect(panel.get_by_text("Turning off station markers also hides station names. Visibility volumes remain independently controlled and may still be visible without markers or names.", exact=True)).to_be_visible()
             panel.get_by_label("Visibility cones", exact=True).check()
             expect(status).to_have_attribute("data-ready", "true", timeout=20000)
             expect(status).not_to_have_attribute("data-vertices", "0")

@@ -67,3 +67,6 @@ Migration regression coverage: old PostgreSQL and D1 station rows retain identit
 activation and elevation with new nominal range default, and repeated migration
 must not reset a configured range. Settings tests cover old display-range removal,
 per-station volume choices, opacity and independent Map reset.
+
+Ground-station display note: hiding station markers also hides their labels;
+visibility volumes remain independently controlled and can remain visible.
