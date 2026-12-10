@@ -431,6 +431,7 @@ class BrowserSmokeTests(unittest.TestCase):
             ("Open map settings", "Map settings"),
             ("Open orbital settings", "Object settings"),
             ("Open object manager", "Object management"),
+            ("Open ground stations", "Ground stations"),
         ):
             button = self.page.get_by_role("button", name=accessible_name)
             expect(button).to_be_visible()
@@ -451,6 +452,44 @@ class BrowserSmokeTests(unittest.TestCase):
                 panel.get_by_role("button", name="Close map settings").click()
             elif panel_label == "Object settings":
                 panel.get_by_role("button", name="Close settings").click()
+            elif panel_label == "Ground stations":
+                panel.get_by_role("button", name="Close ground stations").click()
             else:
                 panel.get_by_role("button", name="Close manager").click()
             expect(panel).to_have_count(0)
+
+    def test_ui_013_ground_station_management_and_rendering(self):
+        self._open()
+        name = "QA-GS-" + uuid.uuid4().hex[:8]
+        self.page.get_by_role("button", name="Open ground stations").click()
+        panel = self.page.get_by_label("Ground stations", exact=True)
+        expect(panel).to_be_visible()
+        panel.get_by_label("Station name").fill(name)
+        panel.get_by_label("Latitude (°)", exact=True).fill("0")
+        panel.get_by_label("Longitude (°)", exact=True).fill("0")
+        panel.get_by_role("button", name="ADD STATION", exact=True).click()
+        expect(panel.get_by_role("button", name="Edit " + name)).to_be_visible()
+        station = next(s for s in self.context.request.get(BASE_URL + "/api/v1/ground-stations").json()["ground_stations"] if s["name"] == name)
+        marker = self.page.locator(f".ground-station-marker[data-station-id='{station['id']}']")
+        try:
+            expect(marker).to_have_count(0)
+            panel.get_by_label("Station markers", exact=True).check()
+            expect(marker).to_have_count(1)
+            expect(marker.locator(".ground-station-name")).to_have_text(name)
+            panel.get_by_label("Station names", exact=True).uncheck()
+            expect(marker.locator(".ground-station-name")).to_have_count(0)
+            panel.get_by_role("button", name="Edit " + name).click()
+            panel.get_by_label("Station enabled", exact=True).uncheck()
+            panel.get_by_role("button", name="SAVE STATION").click()
+            expect(marker).to_have_count(0)
+            self.page.reload(wait_until="domcontentloaded")
+            expect(self.page.locator("footer")).to_contain_text("API ONLINE", timeout=45000)
+            self.page.get_by_role("button", name="Open ground stations").click()
+            panel = self.page.get_by_label("Ground stations", exact=True)
+            expect(panel.get_by_label("Station markers", exact=True)).to_be_checked()
+            expect(panel.get_by_label("Station names", exact=True)).not_to_be_checked()
+            panel.get_by_role("button", name="Delete " + name).click()
+            panel.get_by_role("button", name="Confirm delete " + name).click()
+            expect(panel.get_by_role("button", name="Edit " + name)).to_have_count(0)
+        finally:
+            self.context.request.delete(BASE_URL + f"/api/v1/ground-stations/{station['id']}")

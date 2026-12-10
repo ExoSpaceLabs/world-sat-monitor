@@ -10,6 +10,7 @@ from fastapi import FastAPI, HTTPException, Query, Response, status
 from .config import settings
 from .db import connect, wait_for_database
 from .groups_api import router as groups_router
+from .ground_stations_api import router as ground_stations_router
 from .migrations import migrate_legacy_schema
 from .orbit import (
     GeodeticState,
@@ -88,6 +89,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.include_router(groups_router)
+app.include_router(ground_stations_router)
 app.include_router(positions_router)
 
 

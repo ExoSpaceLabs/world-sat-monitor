@@ -76,6 +76,20 @@ test("Sites initializes real D1, persists settings, and isolates guests", {timeo
     assert.equal(rejectedReset.status, 403);
     assert.equal((await (await call("settings", cookie)).json()).map.qa_marker, "persisted");
 
+    const gsInput={name:"QA station",latitude_deg:10,longitude_deg:180,altitude_m:0,min_elevation_deg:10,enabled:true};
+    const gs=await (await call("ground-stations",cookie,"POST",gsInput)).json();
+    assert.equal(gs.longitude_deg,-180);
+    assert.equal(gs.visitor_id,undefined);
+    assert.equal((await (await call("ground-stations",cookie)).json()).ground_stations.length,1);
+    assert.equal((await (await call("ground-stations",guestCookie)).json()).ground_stations.length,0);
+    assert.equal((await call("ground-stations/"+gs.id,guestCookie)).status,404);
+    assert.equal((await call("ground-stations/"+gs.id,guestCookie,"PUT",gsInput)).status,404);
+    assert.equal((await call("ground-stations",cookie,"POST",{...gsInput,latitude_deg:91})).status,422);
+    const changed=await (await call("ground-stations/"+gs.id,cookie,"PUT",{...gsInput,enabled:false})).json();
+    assert.equal(changed.enabled,false);
+    assert.equal((await call("ground-stations/"+gs.id,guestCookie,"DELETE")).status,404);
+    assert.equal((await call("ground-stations/"+gs.id,cookie,"DELETE")).status,204);
+
     // Deterministic cache fixtures: no real provider requests.
     const {syntheticOmm} = await import("../edge/orbit.ts");
     const visitor = cookie.split("=")[1];

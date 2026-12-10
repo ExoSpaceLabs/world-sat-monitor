@@ -23,6 +23,8 @@ const DEFAULT_APP_SETTINGS: AppSettings = {
     shadow_opacity: 0.7,
     debug: false,
     time_scale: 1,
+    ground_stations_visible: false,
+    ground_station_names_visible: true,
   },
   orbit: {
     direction_vector_enabled: true,
@@ -128,6 +130,8 @@ function normalizeAppSettings(payload: AppSettingsWire): AppSettings {
       shadow_opacity: typeof map.shadow_opacity === "number" && Number.isFinite(map.shadow_opacity) ? map.shadow_opacity : DEFAULT_APP_SETTINGS.map.shadow_opacity,
       debug: typeof map.debug === "boolean" ? map.debug : DEFAULT_APP_SETTINGS.map.debug,
       time_scale: typeof map.time_scale === "number" && Number.isFinite(map.time_scale) ? map.time_scale : DEFAULT_APP_SETTINGS.map.time_scale,
+      ground_stations_visible: map.ground_stations_visible === true,
+      ground_station_names_visible: map.ground_station_names_visible !== false,
     },
     orbit: {
       direction_vector_enabled: typeof orbit.direction_vector_enabled === "boolean" ? orbit.direction_vector_enabled : DEFAULT_APP_SETTINGS.orbit.direction_vector_enabled,

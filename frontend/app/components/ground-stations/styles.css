@@ -1,0 +1,20 @@
+.ground-station-panel{width:360px;max-width:calc(100% - 28px)}
+.ground-station-panel button:not(.settings-head button){border:1px solid var(--line);background:#0b202a;color:#9bdce8;padding:7px;cursor:pointer;font:10px ui-monospace,monospace}
+.ground-station-panel button:disabled{opacity:.45;cursor:default}
+.gs-form{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.gs-form label{display:grid;gap:4px;font:10px ui-monospace,monospace;color:#93acb6;min-width:0}
+.gs-form label:first-child,.gs-form .gs-toggle,.gs-form button,.gs-form [role=alert]{grid-column:1/-1}
+.gs-form input:not([type=checkbox]){width:100%;min-width:0;border:1px solid var(--line);background:#06131b;color:var(--ink);padding:7px;font:12px ui-monospace,monospace}
+.gs-toggle,.gs-form .gs-toggle{display:flex;align-items:center;gap:8px;margin:6px 0;color:var(--ink);font:11px ui-monospace,monospace}
+.gs-toggle input{accent-color:#59c8db}
+.gs-entry{display:flex;align-items:center;gap:5px;border-bottom:1px solid var(--line);padding:8px 0;flex-wrap:wrap}
+.gs-entry>div{flex:1;min-width:85px;overflow-wrap:anywhere}
+.gs-entry strong,.gs-entry small{display:block;font:10px ui-monospace,monospace}
+.gs-entry small,.gs-note{color:#8ba4af;font:10px ui-monospace,monospace;margin:5px 0}
+.ground-station-marker{width:14px;height:14px;display:grid;place-items:center;pointer-events:none}
+.ground-station-symbol{width:9px;height:9px;display:block;border:2px solid #61d9ed;background:#07232c;transform:rotate(45deg);box-shadow:0 0 0 1px #041018,0 0 6px #61d9ed}
+.ground-station-name{position:absolute;left:15px;top:0;white-space:nowrap;color:#a6f1ff;background:#06131bd9;padding:2px 4px;font:10px ui-monospace,monospace}
+.ground-station-trigger i{background:none;border:1px solid #61d9ed;width:9px;height:9px;transform:rotate(45deg)}
+.ground-station-trigger i:after{display:none}
+@media(max-width:800px){.ground-station-panel{right:14px}}
+@media(max-width:480px){.topbar-actions .settings-trigger{width:30px}.topbar-actions .display-mode-switch .settings-trigger{width:30px}}
