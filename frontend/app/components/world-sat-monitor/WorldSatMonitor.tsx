@@ -8,6 +8,9 @@ import {GroupPanel} from "../groups/GroupPanel";
 import {GroundStationLayer} from "../ground-stations/GroundStationLayer";
 import {GroundStationConeLayer} from "../ground-stations/GroundStationConeLayer";
 import {GroundStationPanel} from "../ground-stations/GroundStationPanel";
+import {GroundStationContactLayer} from "../ground-stations/GroundStationContactLayer";
+import {useLiveContacts} from "../ground-stations/useLiveContacts";
+import type {ContactFrame} from "../../domain/contact";
 import {selectShownStations,type GroundStation} from "../../domain/ground-station";
 import {listGroundStations} from "../../services/ground-stations-api";
 import {GroupSatelliteLayer} from "../groups/GroupSatelliteLayer";
@@ -103,6 +106,8 @@ export function WorldSatMonitor() {
   const [satelliteGroups, setSatelliteGroups] = useState<SatelliteGroup[]>([]);
   const [displayTarget, setDisplayTarget] = useState<DisplayTarget>({kind: "satellite", noradId: MOCK_SATELLITE.norad});
   const [groupPositions, setGroupPositions] = useState<GroupPosition[]>([]);
+  const [singleContactFrame,setSingleContactFrame]=useState<(ContactFrame&{noradId:string})|null>(null);
+  const [groupContactFrame,setGroupContactFrame]=useState<(ContactFrame&{groupId:number})|null>(null);
   const [selectedNoradId, setSelectedNoradId] = useState(MOCK_SATELLITE.norad);
   const [satellite, setSatellite] = useState<Satellite>(MOCK_SATELLITE);
   const [satelliteTrack, setSatelliteTrack] = useState<SatelliteTrackPoint[]>([]);
@@ -183,6 +188,7 @@ export function WorldSatMonitor() {
     setDisplayTarget({kind: "satellite", noradId});
     setFollowSatellite(false);
     setPositionReady(false);
+    setSingleContactFrame(null);
     setPositionInterpolated(false);
     setGroupPositions([]);
     setOrbitDebug(EMPTY_ORBIT_DEBUG);
@@ -297,6 +303,7 @@ export function WorldSatMonitor() {
         const result = await getSatellitePosition(displayedSatelliteNoradId, nowRef.current);
         if (!cancelled) {
           setSatellite(result.satellite);
+          setSingleContactFrame({at:result.stateTime,objects:[{id:result.satelliteId,runId:result.runId}],noradId:displayedSatelliteNoradId});
           setSatelliteIsMock(result.isMock);
           setPositionInterpolated(result.interpolated);
           setPositionReady(true);
@@ -304,6 +311,7 @@ export function WorldSatMonitor() {
         }
       } catch {
         // Newly activated objects can legitimately be waiting for propagation.
+        if(!cancelled)setSingleContactFrame(null);
       } finally { inFlight = false; }
     };
     void refresh();
@@ -345,9 +353,14 @@ export function WorldSatMonitor() {
       inFlight = true;
       try {
         const positions = await getSatelliteGroupPositions(displayedGroupId, nowRef.current);
-        if (!cancelled) { setGroupPositions(positions); setApiState("online"); }
+        if (!cancelled) {
+          setGroupPositions(positions);
+          const first=positions.find(p=>p.position&&p.state_time&&p.source);
+          setGroupContactFrame(first?.state_time?{at:first.state_time,groupId:displayedGroupId,objects:positions.filter(p=>p.position&&p.state_time===first.state_time&&p.source).map(p=>({id:p.satellite.id,runId:p.source!.run_id}))}:null);
+          setApiState("online");
+        }
       } catch {
-        if (!cancelled) setGroupPositions([]);
+        if (!cancelled) {setGroupPositions([]);setGroupContactFrame(null);}
       } finally { inFlight = false; }
     };
     void refresh();
@@ -429,7 +442,7 @@ export function WorldSatMonitor() {
     setScene({spaceEnvironment: defaults.space_environment, shadowOpacity: defaults.shadow_opacity, debug: defaults.debug});
     applyTimeScale(defaults.time_scale);
     handleTimeReset();
-    updateSettings({...appSettings, map: {...defaults, ground_stations_visible:appSettings.map.ground_stations_visible,ground_station_hidden_marker_ids:appSettings.map.ground_station_hidden_marker_ids,ground_station_names_visible:appSettings.map.ground_station_names_visible,ground_station_cones_visible:appSettings.map.ground_station_cones_visible,ground_station_hidden_cone_ids:appSettings.map.ground_station_hidden_cone_ids,ground_station_volume_opacity:appSettings.map.ground_station_volume_opacity,ground_station_render_extent_km:appSettings.map.ground_station_render_extent_km}});
+    updateSettings({...appSettings, map: {...defaults, ground_stations_visible:appSettings.map.ground_stations_visible,ground_station_hidden_marker_ids:appSettings.map.ground_station_hidden_marker_ids,ground_station_names_visible:appSettings.map.ground_station_names_visible,ground_station_cones_visible:appSettings.map.ground_station_cones_visible,ground_station_contacts_visible:appSettings.map.ground_station_contacts_visible,ground_station_hidden_cone_ids:appSettings.map.ground_station_hidden_cone_ids,ground_station_volume_opacity:appSettings.map.ground_station_volume_opacity,ground_station_render_extent_km:appSettings.map.ground_station_render_extent_km}});
   }, [appSettings, applyTimeScale, handleTimeReset, updateSettings]);
   const handleSingleOrbitSettingsChange = useCallback((next: OrbitDisplaySettings) => { updateSettings({...appSettings, orbit: next}); }, [appSettings, updateSettings]);
   const handleGroupOrbitSettingsChange = useCallback((next: GroupOrbitDisplaySettings) => { updateSettings({...appSettings, group_orbit: next}); }, [appSettings, updateSettings]);
@@ -486,6 +499,8 @@ export function WorldSatMonitor() {
   const mapProjection = mapSession?.map.getProjection().type ?? "--";
   const selectedPositionReady = displayTarget.kind === "satellite" && positionReady && satellite.norad === selectedNoradId;
   const visibleGroupPositions = displayTarget.kind === "group" ? groupPositions : [];
+  const contactFrame=displayTarget.kind==="satellite"?(selectedPositionReady&&singleContactFrame?.noradId===displayedSatelliteNoradId?singleContactFrame:null):(groupContactFrame?.groupId===displayedGroupId?groupContactFrame:null);
+  const contactDisplay=useLiveContacts(shownGroundStations,contactFrame,settingsLoaded&&appSettings.map.ground_stations_visible&&appSettings.map.ground_station_contacts_visible);
   const listPanelOpen = objectsOpen || groupsOpen;
 
   return (
@@ -509,6 +524,7 @@ export function WorldSatMonitor() {
           <DayNightLayer enabled={scene.spaceEnvironment} mapSession={mapSession} onDebugState={handleShadowDebugChange} opacity={scene.shadowOpacity} solarState={solarState}/>
         </GlobeMap>
         <GroundStationConeLayer mapSession={mapSession} stations={coneStations} visible={appSettings.map.ground_stations_visible&&appSettings.map.ground_station_cones_visible} hiddenIds={appSettings.map.ground_station_hidden_cone_ids} opacity={appSettings.map.ground_station_volume_opacity} displayKm={appSettings.map.ground_station_render_extent_km}/>
+        <GroundStationContactLayer mapSession={mapSession} lines={contactDisplay.lines}/>
         <GroundStationLayer mapSession={mapSession} stations={shownGroundStations} visible={appSettings.map.ground_stations_visible} names={appSettings.map.ground_station_names_visible}/>
         <GroupSatelliteLayer mapSession={mapSession} positions={visibleGroupPositions} selectedNoradId="" settings={appSettings.group_orbit} onSelect={handleDisplayedSatelliteChange}/>
         {selectedPositionReady && <SatelliteLayer mapSession={mapSession} satellite={satellite} track={pathActive ? satelliteTrack : []} selected onSelect={handleSatelliteSelect} onDebugState={handleOrbitDebugChange}/>} 
@@ -516,7 +532,7 @@ export function WorldSatMonitor() {
         <div className="coordinates">{formatCoordinate(orientation.latitude, "N", "S")}&nbsp;&nbsp; {formatCoordinate(orientation.longitude, "E", "W")}&nbsp;&nbsp; Z{orientation.zoom.toFixed(1)}</div>
         {scene.debug && <aside className="debug-overlay" data-layer="debug-overlay" aria-label="Scene debug telemetry"><strong>SCENE DEBUG</strong><dl><div><dt>SIM UTC</dt><dd>{now.toISOString()}</dd></div><div><dt>DISPLAY MODE</dt><dd>{displayTarget.kind.toUpperCase()}</dd></div><div><dt>TIME SCALE</dt><dd>{timeScale}×</dd></div><div><dt>EARTH ROT</dt><dd>{orientation.earthRotationDegrees.toFixed(3)}°</dd></div><div><dt>CAMERA FRAME</dt><dd>{orientation.cameraLockedToEarth ? "EARTH-LOCKED" : "INERTIAL"}</dd></div><div><dt>MAP PROJECTION</dt><dd>{mapProjection.toUpperCase()}</dd></div><div><dt>SUBSOLAR LON</dt><dd>{solarState.longitude.toFixed(3)}°</dd></div><div><dt>SUN RA (ECI)</dt><dd>{solarState.rightAscension.toFixed(3)}°</dd></div><div><dt>CAMERA / SUN Δ</dt><dd>{cameraSunDelta.toFixed(3)}°</dd></div><div><dt>SHADOW RENDER</dt><dd className={shadowDebug.ready ? "ok" : "bad"}>{shadowDebug.ready ? "READY" : "MISSING"}</dd></div><div><dt>SHADOW MESH</dt><dd>{shadowDebug.triangleCount} TRIANGLES</dd></div><div><dt>ORBIT RENDER</dt><dd className={displayTarget.kind === "group" || orbitDebug.ready ? "ok" : "bad"}>{displayTarget.kind === "group" ? `GROUP ${appSettings.group_orbit.marker_placement.toUpperCase()}` : orbitDebug.ready ? "READY" : "MISSING"}</dd></div><div><dt>ORBIT SHADER</dt><dd>{displayTarget.kind === "group" ? "N/A" : orbitDebug.shaderVariant.toUpperCase()}</dd></div><div><dt>ORBIT VERTICES</dt><dd>{displayTarget.kind === "group" ? "N/A" : `${orbitDebug.historyVertices} H · ${orbitDebug.predictionVertices} P · ${orbitDebug.headingVertices} V`}</dd></div><div><dt>ORBIT ERROR</dt><dd className={orbitDebug.error ? "bad" : ""}>{displayTarget.kind === "group" ? "--" : orbitDebug.error ?? "--"}</dd></div><div><dt>SAT ALTITUDE</dt><dd>{displayTarget.kind === "group" ? "--" : `${satellite.altitude.toFixed(1)} km · ${(altitudeRatio * 100).toFixed(2)}% R⊕`}</dd></div><div><dt>GROUP MARKERS</dt><dd>{visibleGroupPositions.length}</dd></div><div><dt>PATH POINTS</dt><dd>{pathActive ? satelliteTrack.length : 0}</dd></div><div><dt>PATH STEP</dt><dd>{pathActive && effectivePathResolution ? `${effectivePathResolution} s` : "--"}</dd></div></dl></aside>}
         {settingsOpen&&<SettingsPanel tab={settingsTab} onTab={setSettingsTab} onClose={()=>setSettingsOpen(false)}>
-          {settingsTab==="map"?<MapSettingsPanel basemap={basemap} scene={scene} themeBaseColor={appSettings.map.themed_base_color} themeContrast={appSettings.map.themed_contrast} timeScale={timeScale} onBasemapChange={handleBasemapChange} onDebugChange={handleDebugChange} onEnvironmentChange={handleEnvironmentChange} onShadowOpacityChange={handleShadowOpacityChange} onThemeBaseColorChange={handleThemeBaseColorChange} onThemeContrastChange={handleThemeContrastChange} onTimeReset={handleTimeReset} onTimeScaleChange={handleTimeScaleChange} onReset={handleMapSettingsReset}/>:settingsTab==="orbital"?<OrbitSettingsPanel displayMode={displayTarget.kind} singleSettings={appSettings.orbit} groupSettings={appSettings.group_orbit} effectivePathResolution={displayTarget.kind === "satellite" && pathActive ? effectivePathResolution : null} onSingleChange={handleSingleOrbitSettingsChange} onGroupChange={handleGroupOrbitSettingsChange} onReset={handleOrbitSettingsReset}/>:<GroundStationSettings stations={groundStations} visible={appSettings.map.ground_stations_visible} hiddenMarkerIds={appSettings.map.ground_station_hidden_marker_ids} onHiddenMarkerIds={value=>persistMapSettings({ground_station_hidden_marker_ids:value})} names={appSettings.map.ground_station_names_visible} cones={appSettings.map.ground_station_cones_visible} hiddenIds={appSettings.map.ground_station_hidden_cone_ids} opacity={appSettings.map.ground_station_volume_opacity} displayKm={appSettings.map.ground_station_render_extent_km} onDisplayKm={value=>persistMapSettings({ground_station_render_extent_km:value})} loaded={groundStationsLoaded} loadError={groundStationsError} onRefresh={()=>setGroundStationsRefresh(n=>n+1)} onVisibility={value=>persistMapSettings({ground_stations_visible:value})} onNames={value=>persistMapSettings({ground_station_names_visible:value})} onCones={value=>persistMapSettings({ground_station_cones_visible:value})} onHiddenIds={value=>persistMapSettings({ground_station_hidden_cone_ids:value})} onOpacity={value=>persistMapSettings({ground_station_volume_opacity:value})} onReset={()=>persistMapSettings({ground_stations_visible:false,ground_station_hidden_marker_ids:[],ground_station_names_visible:true,ground_station_cones_visible:false,ground_station_hidden_cone_ids:[],ground_station_volume_opacity:1,ground_station_render_extent_km:5000})}/>}
+          {settingsTab==="map"?<MapSettingsPanel basemap={basemap} scene={scene} themeBaseColor={appSettings.map.themed_base_color} themeContrast={appSettings.map.themed_contrast} timeScale={timeScale} onBasemapChange={handleBasemapChange} onDebugChange={handleDebugChange} onEnvironmentChange={handleEnvironmentChange} onShadowOpacityChange={handleShadowOpacityChange} onThemeBaseColorChange={handleThemeBaseColorChange} onThemeContrastChange={handleThemeContrastChange} onTimeReset={handleTimeReset} onTimeScaleChange={handleTimeScaleChange} onReset={handleMapSettingsReset}/>:settingsTab==="orbital"?<OrbitSettingsPanel displayMode={displayTarget.kind} singleSettings={appSettings.orbit} groupSettings={appSettings.group_orbit} effectivePathResolution={displayTarget.kind === "satellite" && pathActive ? effectivePathResolution : null} onSingleChange={handleSingleOrbitSettingsChange} onGroupChange={handleGroupOrbitSettingsChange} onReset={handleOrbitSettingsReset}/>:<GroundStationSettings stations={groundStations} visible={appSettings.map.ground_stations_visible} hiddenMarkerIds={appSettings.map.ground_station_hidden_marker_ids} onHiddenMarkerIds={value=>persistMapSettings({ground_station_hidden_marker_ids:value})} names={appSettings.map.ground_station_names_visible} cones={appSettings.map.ground_station_cones_visible} contacts={appSettings.map.ground_station_contacts_visible} contactMessage={contactDisplay.message} onContacts={value=>persistMapSettings({ground_station_contacts_visible:value})} hiddenIds={appSettings.map.ground_station_hidden_cone_ids} opacity={appSettings.map.ground_station_volume_opacity} displayKm={appSettings.map.ground_station_render_extent_km} onDisplayKm={value=>persistMapSettings({ground_station_render_extent_km:value})} loaded={groundStationsLoaded} loadError={groundStationsError} onRefresh={()=>setGroundStationsRefresh(n=>n+1)} onVisibility={value=>persistMapSettings({ground_stations_visible:value})} onNames={value=>persistMapSettings({ground_station_names_visible:value})} onCones={value=>persistMapSettings({ground_station_cones_visible:value})} onHiddenIds={value=>persistMapSettings({ground_station_hidden_cone_ids:value})} onOpacity={value=>persistMapSettings({ground_station_volume_opacity:value})} onReset={()=>persistMapSettings({ground_stations_visible:false,ground_station_hidden_marker_ids:[],ground_station_names_visible:true,ground_station_cones_visible:false,ground_station_contacts_visible:false,ground_station_hidden_cone_ids:[],ground_station_volume_opacity:1,ground_station_render_extent_km:5000})}/>}
         </SettingsPanel>}
         {satelliteManagerOpen&&<SatelliteManager groups={satelliteGroups} onClose={()=>setSatelliteManagerOpen(false)} onChanged={refreshCatalogState} groundStations={<GroundStationPanel stations={groundStations} onElevationPreview={setElevationPreview} loaded={groundStationsLoaded} loadError={groundStationsError} onSaved={station=>setGroundStations(current=>[...current.filter(s=>s.id!==station.id),station].sort((a,b)=>a.name.localeCompare(b.name)))} onDeleted={id=>{setGroundStations(current=>current.filter(s=>s.id!==id));persistMapSettings({ground_station_hidden_marker_ids:appSettings.map.ground_station_hidden_marker_ids.filter(value=>value!==id),ground_station_hidden_cone_ids:appSettings.map.ground_station_hidden_cone_ids.filter(value=>value!==id)});}} onRefresh={()=>setGroundStationsRefresh(n=>n+1)}/>}/>}
 

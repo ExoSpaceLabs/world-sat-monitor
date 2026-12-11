@@ -17,6 +17,7 @@ export type PersistentMapSettings = {
   ground_station_hidden_marker_ids: number[];
   ground_station_names_visible: boolean;
   ground_station_cones_visible: boolean;
+  ground_station_contacts_visible: boolean;
   ground_station_hidden_cone_ids: number[];
   ground_station_volume_opacity: number;
   ground_station_render_extent_km: number;
@@ -71,6 +72,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     ground_station_hidden_marker_ids: [],
     ground_station_names_visible: true,
     ground_station_cones_visible: false,
+    ground_station_contacts_visible: false,
     ground_station_hidden_cone_ids: [],
     ground_station_volume_opacity: 1,
     ground_station_render_extent_km: 5000,

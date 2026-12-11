@@ -147,3 +147,16 @@ freshness and bracket timestamps. Range rate is approximate linear ECEF sample
 slope, null at a single exact sample. Each pair reports geometry, visibility
 and rejection reason; no actual RF claim. Sites capability explicitly unavailable
 until a separately qualified adapter is implemented. No fake contact lines.
+
+GS-04C initial live client: independent persistent Contact lines toggle (off
+by default). Requests only enabled/shown committed stations and the actual
+Single/Group position frame. The response is accepted only for matching
+station scope, position time and propagation run ID; old responses are
+aborted and discarded. No contact polling while the parent station layer or
+contact toggle is off. Sites capability failure is shown explicitly. A dedicated
+3D line layer reads Earth depth and uses true orbital altitude (including when
+group markers are in Nadir mode); it does not depend on cone geometry, opacity,
+or rendering distance. Green geometric lines, amber for synthetic fixtures,
+black over the Earth disk on Street. The visual endpoint uses the surface marker
+on the spherical map and actual ECEF satellite radius; WGS84 eligibility remains
+server-side. Contact results are snapshot-based, not continuous RF availability.
