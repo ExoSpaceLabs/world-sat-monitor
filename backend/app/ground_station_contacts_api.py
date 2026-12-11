@@ -19,6 +19,7 @@ from .db import connect
 from .ground_station_visibility import StationGeometry, evaluate_visibility, station_ecef
 from .orbit import interpolate_ecef
 from .provider_resilience import source_freshness
+from .sampling_policy import PropagationSamplingPolicy
 
 router = APIRouter(prefix="/api/v1/contacts", tags=["contacts"])
 MAX_STATIONS = 200
@@ -63,6 +64,7 @@ def load_contact_states(connection, satellite_ids: list[int], at: datetime):
     return connection.execute("""
         SELECT s.id, s.name, s.active, norad.value AS norad_id,
                run.id AS run_id, run.generated_at, run.source_element_set_id,
+               run.step_seconds, run.sampling_policy,
                run.is_mock, elements.epoch AS element_epoch,
                elements.source AS element_source,
                before.sample_time AS before_time,
@@ -77,7 +79,7 @@ def load_contact_states(connection, satellite_ids: list[int], at: datetime):
         LEFT JOIN satellite_identifiers norad
           ON norad.satellite_id = s.id AND norad.namespace = 'NORAD_CAT_ID'
         LEFT JOIN LATERAL (
-            SELECT id, generated_at, source_element_set_id, is_mock
+            SELECT id, generated_at, source_element_set_id, is_mock, step_seconds, sampling_policy
             FROM propagation_runs
             WHERE satellite_id = s.id AND status = 'completed'
               AND start_time <= %s AND end_time >= %s
@@ -123,11 +125,21 @@ def _prepare_state(row: dict[str, Any], at: datetime, now: datetime):
     }
     if row.get("run_id") is None or row.get("before_time") is None or row.get("after_time") is None:
         return None, None, "missing_position", source
-    # Never extrapolate, or bridge unexpectedly missing samples. The maximum
-    # configured cadence plus one second of tolerance bounds interpolation.
+    # Never extrapolate or bridge a missing sample. Respect the cadence stored
+    # with this run, including group-specific base steps and tier transitions.
     span = (row["after_time"] - row["before_time"]).total_seconds()
-    max_gap = max(settings.propagation_step_seconds, settings.propagation_mid_step_seconds,
-                  settings.propagation_far_step_seconds) + 1
+    base = int(row.get("step_seconds") or settings.propagation_step_seconds)
+    policy = row.get("sampling_policy") or {}
+    if policy.get("kind") == "tiered-v1":
+        cadence = PropagationSamplingPolicy(
+            base_step_seconds=base, near_horizon_hours=int(policy["near_horizon_hours"]),
+            mid_horizon_hours=int(policy["mid_horizon_hours"]),
+            mid_step_seconds=int(policy["mid_step_seconds"]), far_step_seconds=int(policy["far_step_seconds"]),
+        ).step_seconds_at(row["before_time"], row["generated_at"])
+    else:
+        cadence = base
+    max_gap = cadence + 1
+    source["expected_sample_step_seconds"] = cadence
     if not row["before_time"] <= at <= row["after_time"] or span < 0 or span > max_gap:
         return None, None, "sample_gap", source
     if not mock and freshness in ("unknown", "stale"):
@@ -164,6 +176,7 @@ def build_contact_snapshot(value: ContactSelection, stations: list[dict[str, Any
         geometries.append((sid, geometry))
         station_payloads.append({"id": sid, "name": row["name"], "latitude_deg": geometry.latitude_deg,
                                  "longitude_deg": geometry.longitude_deg, "altitude_m": geometry.altitude_m,
+                                 "min_elevation_deg": geometry.min_elevation_deg, "max_range_km": geometry.max_range_km,
                                  "ecef_km": list(station_ecef(geometry))})
     # No state preparation or pair evaluation if every requested station is excluded.
     if geometries:

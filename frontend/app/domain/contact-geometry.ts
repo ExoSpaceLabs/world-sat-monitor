@@ -1,5 +1,5 @@
 import type {ContactLine} from "./contact";
-import {EARTH_RADIUS_KM} from "./satellite";
+import {EARTH_RADIUS_KM} from "./satellite.ts";
 
 type Vec=[number,number,number];
 const RAD=Math.PI/180, STEPS=16;

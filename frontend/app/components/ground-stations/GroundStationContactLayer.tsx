@@ -130,13 +130,12 @@ class ContactLayer implements CustomLayerInterface{
     this.programs.clear();this.vao=null;this.globe=null;this.flat=null;this.map=null;
   }
 }
-export function GroundStationContactLayer({mapSession,lines}:{mapSession:MapSession|null;lines:ContactLine[]}){
+export function GroundStationContactLayer({mapSession,lines,active}:{mapSession:MapSession|null;lines:ContactLine[];active:boolean}){
   const [status,setStatus]=useState<Report>(EMPTY);
   const ref=useRef<ContactLayer|null>(null);
-  const geometry=useMemo(()=>mapSession?buildContactGeometry(lines,mapSession.maplibre.EXTENT):null,[mapSession,lines]);
+  const geometry=useMemo(()=>active&&mapSession?buildContactGeometry(lines,mapSession.maplibre.EXTENT):null,[active,mapSession,lines]);
   const geometryRef=useRef(geometry);
   useEffect(()=>{geometryRef.current=geometry;if(geometry)ref.current?.update(geometry);},[geometry]);
-  const active=lines.length>0;
   useEffect(()=>{
     if(!active||!mapSession||!geometryRef.current)return;
     const map=mapSession.map;
@@ -147,5 +146,5 @@ export function GroundStationContactLayer({mapSession,lines}:{mapSession:MapSess
     catch(e){const error=e instanceof Error?e.message:String(e);queueMicrotask(()=>{if(live)setStatus({ready:false,vertices:0,error});});}
     return()=>{live=false;if(ref.current===layer){if(map.getLayer(ID))map.removeLayer(ID);ref.current=null;}};
   },[active,mapSession]);
-  return <span hidden={!active||!status.error} className="gs-cone-status" role={active&&status.error?"alert":undefined} data-layer="ground-station-contacts" data-ready={active&&status.ready?"true":"false"} data-vertices={active?status.vertices:0} data-links={lines.length}>{active&&status.error?"Contact rendering failed: "+status.error:null}</span>;
+  return <span hidden={!active||!status.error} className="gs-cone-status" role={active&&status.error?"alert":undefined} data-layer="ground-station-contacts" data-ready={active&&status.ready?"true":"false"} data-vertices={active&&lines.length?status.vertices:0} data-links={active?lines.length:0}>{active&&status.error?"Contact rendering failed: "+status.error:null}</span>;
 }

@@ -139,7 +139,7 @@ live visualization. Map visibility is not stored in physical station records.
 A single bounded query reads the latest completed covering run and ECEF sample
 brackets, in a repeatable-read read-only transaction. Uses the same interpolation
 as position endpoints; no upstream fetch or SGP4 execution in the request.
-No extrapolation; reject gaps above the maximum configured cadence + 1 s.
+No extrapolation; reject gaps above the stored run's expected tier-specific cadence + 1 s.
 Element freshness uses existing provider policy at max(request time, wall UTC);
 stale/unknown non-mock sources fail closed. Synthetic fixtures remain explicitly
 marked. Each satellite carries state time, ECEF, run/element IDs, epoch, age,
@@ -160,3 +160,13 @@ or rendering distance. Green geometric lines, amber for synthetic fixtures,
 black over the Earth disk on Street. The visual endpoint uses the surface marker
 on the spherical map and actual ECEF satellite radius; WGS84 eligibility remains
 server-side. Contact results are snapshot-based, not continuous RF availability.
+
+Live contact client coalesces frames with at most one in-flight request per
+stable selection and a 250 ms minimum interval. Results for outdated frames
+are not rendered (including at accelerated time or slow API responses); this
+can transiently suppress lines instead of displaying incorrect positions.
+The dedicated layer remains installed while the eligible scope is active, with
+empty buffers when no qualified contacts are available, avoiding per-frame
+WebGL resource churn. Automated tests cover scope exclusion, run/time matching,
+true altitude and flat-world clipping, actual Compose snapshot integration and
+live cone-independent request suppression. Native browser qualification pending.

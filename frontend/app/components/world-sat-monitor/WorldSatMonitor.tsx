@@ -355,8 +355,8 @@ export function WorldSatMonitor() {
         const positions = await getSatelliteGroupPositions(displayedGroupId, nowRef.current);
         if (!cancelled) {
           setGroupPositions(positions);
-          const first=positions.find(p=>p.position&&p.state_time&&p.source);
-          setGroupContactFrame(first?.state_time?{at:first.state_time,groupId:displayedGroupId,objects:positions.filter(p=>p.position&&p.state_time===first.state_time&&p.source).map(p=>({id:p.satellite.id,runId:p.source!.run_id}))}:null);
+          const first=positions.find(p=>p.position&&p.satellite.norad_id&&p.state_time&&p.source);
+          setGroupContactFrame(first?.state_time?{at:first.state_time,groupId:displayedGroupId,objects:positions.filter(p=>p.position&&p.satellite.norad_id&&p.state_time===first.state_time&&p.source).map(p=>({id:p.satellite.id,runId:p.source!.run_id}))}:null);
           setApiState("online");
         }
       } catch {
@@ -524,7 +524,7 @@ export function WorldSatMonitor() {
           <DayNightLayer enabled={scene.spaceEnvironment} mapSession={mapSession} onDebugState={handleShadowDebugChange} opacity={scene.shadowOpacity} solarState={solarState}/>
         </GlobeMap>
         <GroundStationConeLayer mapSession={mapSession} stations={coneStations} visible={appSettings.map.ground_stations_visible&&appSettings.map.ground_station_cones_visible} hiddenIds={appSettings.map.ground_station_hidden_cone_ids} opacity={appSettings.map.ground_station_volume_opacity} displayKm={appSettings.map.ground_station_render_extent_km}/>
-        <GroundStationContactLayer mapSession={mapSession} lines={contactDisplay.lines}/>
+        <GroundStationContactLayer mapSession={mapSession} lines={contactDisplay.lines} active={contactDisplay.active}/>
         <GroundStationLayer mapSession={mapSession} stations={shownGroundStations} visible={appSettings.map.ground_stations_visible} names={appSettings.map.ground_station_names_visible}/>
         <GroupSatelliteLayer mapSession={mapSession} positions={visibleGroupPositions} selectedNoradId="" settings={appSettings.group_orbit} onSelect={handleDisplayedSatelliteChange}/>
         {selectedPositionReady && <SatelliteLayer mapSession={mapSession} satellite={satellite} track={pathActive ? satelliteTrack : []} selected onSelect={handleSatelliteSelect} onDebugState={handleOrbitDebugChange}/>} 

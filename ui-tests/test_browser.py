@@ -781,3 +781,68 @@ class BrowserSmokeTests(unittest.TestCase):
         finally:
             for station in stations:
                 self.context.request.delete(BASE_URL+"/api/v1/ground-stations/"+str(station["id"]))
+
+    def test_ui_017_live_contact_lines_independent_of_cones_and_station_scope(self):
+        if TARGET=="sites":
+            self.skipTest("Sites explicitly does not support live contacts yet")
+        response=self.context.request.get(BASE_URL+"/api/v1/satellites/999999999/position")
+        self.assertEqual(response.status,200,response.text())
+        state=response.json()
+        position=state["position"]
+        stations=[]
+        requests=[]
+        def observe(request):
+            if request.method=="POST" and request.url.endswith("/api/v1/contacts/current"):
+                requests.append(request.post_data_json)
+        self.page.on("request",observe)
+        try:
+            for index,enabled in enumerate([True,True,False]):
+                created=self.context.request.post(BASE_URL+"/api/v1/ground-stations",data={
+                    "name":"QA-LIVE-"+str(index)+"-"+uuid.uuid4().hex[:8],
+                    "latitude_deg":position["lat_deg"],"longitude_deg":position["lon_deg"],
+                    "altitude_m":0,"min_elevation_deg":0,"max_range_km":None,"enabled":enabled})
+                self.assertEqual(created.status,201,created.text())
+                stations.append(created.json())
+            settings=self.context.request.get(BASE_URL+"/api/v1/settings").json()
+            settings["map"]["time_scale"]=0
+            settings["map"]["ground_station_hidden_marker_ids"]=[stations[1]["id"]]
+            self.assertEqual(self.context.request.put(BASE_URL+"/api/v1/settings",data=settings).status,200)
+            self._open()
+            panel=self._settings("GROUND STATIONS")
+            expect(panel.get_by_label("Visibility cones",exact=True)).not_to_be_checked()
+            panel.get_by_label("Station markers",exact=True).check()
+            panel.get_by_label("Contact lines",exact=True).check()
+            status=self.page.locator("[data-layer='ground-station-contacts']")
+            expect(status).to_have_attribute("data-links","1",timeout=30000)
+            expect(status).to_have_attribute("data-ready","true",timeout=30000)
+            expect(status).not_to_have_attribute("data-vertices","0")
+            self.assertTrue(requests)
+            self.assertEqual(requests[-1]["station_ids"],[stations[0]["id"]])
+            self._capture_globe("contact-line-without-cone")
+            panel.get_by_label("Visibility cones",exact=True).check()
+            expect(self.page.locator("[data-layer='ground-station-cones']")).not_to_have_attribute("data-vertices","0")
+            panel.get_by_label("Visibility cones",exact=True).uncheck()
+            expect(status).to_have_attribute("data-links","1")
+            panel.get_by_label("Show station "+stations[0]["name"],exact=True).uncheck()
+            expect(status).to_have_attribute("data-links","0")
+            count=len(requests)
+            self.page.wait_for_timeout(1200)
+            self.assertEqual(len(requests),count,"Hidden stations still requested for contacts")
+            panel.get_by_label("Show station "+stations[0]["name"],exact=True).check()
+            expect(status).to_have_attribute("data-links","1",timeout=30000)
+            panel.get_by_label("Station markers",exact=True).uncheck()
+            expect(status).to_have_attribute("data-links","0")
+            expect(panel.get_by_label("Contact lines",exact=True)).to_be_checked()
+            count=len(requests)
+            self.page.wait_for_timeout(1200)
+            self.assertEqual(len(requests),count,"Global station gate did not stop contact processing")
+            panel.get_by_label("Station markers",exact=True).check()
+            expect(status).to_have_attribute("data-links","1",timeout=30000)
+            panel.get_by_label("Contact lines",exact=True).uncheck()
+            expect(status).to_have_attribute("data-links","0")
+            count=len(requests)
+            self.page.wait_for_timeout(1200)
+            self.assertEqual(len(requests),count,"Disabled contact toggle did not stop processing")
+        finally:
+            for station in stations:
+                self.context.request.delete(BASE_URL+"/api/v1/ground-stations/"+str(station["id"]))

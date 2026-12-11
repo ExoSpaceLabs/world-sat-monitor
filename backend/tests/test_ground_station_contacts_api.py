@@ -5,7 +5,7 @@ from unittest.mock import patch
 from pydantic import ValidationError
 
 from app.ground_station_contacts_api import ContactSelection, build_contact_snapshot, current_contacts
-from app.ground_station_visibility import WGS84_A_KM
+from app.ground_station_visibility import WGS84_A_KM, evaluate_visibility
 
 
 class ContactSnapshotTests(TestCase):
@@ -16,7 +16,7 @@ class ContactSnapshotTests(TestCase):
                             altitude_m=0., min_elevation_deg=10., max_range_km=None, enabled=True)
         self.state = dict(id=10, name="fixture", norad_id="10", active=True,
                           run_id="run", generated_at=self.now, source_element_set_id=7,
-                          is_mock=False, element_epoch=self.now, element_source="fixture",
+                          is_mock=False, element_epoch=self.now, element_source="fixture", step_seconds=60, sampling_policy={},
                           before_time=self.now-timedelta(seconds=10), after_time=self.now+timedelta(seconds=10),
                           before_x_ecef_km=WGS84_A_KM+490, before_y_ecef_km=0., before_z_ecef_km=0.,
                           after_x_ecef_km=WGS84_A_KM+510, after_y_ecef_km=0., after_z_ecef_km=0.)
@@ -36,7 +36,7 @@ class ContactSnapshotTests(TestCase):
                       dict(self.state,id=12,element_epoch=self.now-timedelta(days=30)),
                       dict(self.state,id=13,element_epoch=None,is_mock=True),
                       dict(self.state,id=14,after_time=self.now+timedelta(days=1))]
-        with patch("app.ground_station_contacts_api.evaluate_visibility", wraps=__import__("app.ground_station_visibility",fromlist=["evaluate_visibility"]).evaluate_visibility) as evaluate:
+        with patch("app.ground_station_contacts_api.evaluate_visibility", wraps=evaluate_visibility) as evaluate:
             result = build_contact_snapshot(self.selection,stations,satellites,self.now)
             self.assertEqual(evaluate.call_count,4)
         self.assertEqual(result["missing_station_ids"],[99])
@@ -83,3 +83,10 @@ class ContactSnapshotTests(TestCase):
                 current_contacts(selection)
             self.assertEqual(error.exception.status_code,422)
             connect.assert_not_called()
+
+    def test_group_specific_cadence_and_missing_sample(self):
+        selection=ContactSelection(station_ids=[1],satellite_ids=[10],at=self.now)
+        row=dict(self.state,step_seconds=1200,before_time=self.now-timedelta(seconds=600),after_time=self.now+timedelta(seconds=600))
+        self.assertTrue(build_contact_snapshot(selection,[self.station],[row],self.now)["contacts"][0]["visible"])
+        row["step_seconds"]=60
+        self.assertEqual(build_contact_snapshot(selection,[self.station],[row],self.now)["contacts"][0]["reason"],"sample_gap")

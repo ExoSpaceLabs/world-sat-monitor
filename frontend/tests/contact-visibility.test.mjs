@@ -1,0 +1,47 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {contactRequest,contactScopeKey,selectContactLines} from "../app/domain/contact.ts";
+import {selectShownStations} from "../app/domain/ground-station.ts";
+import {buildContactGeometry} from "../app/domain/contact-geometry.ts";
+const at="2026-12-11T12:00:00Z";
+const station={id:1,name:"QA",enabled:true,latitude_deg:0,longitude_deg:0,altitude_m:0,min_elevation_deg:10,max_range_km:null,updated_at:at};
+const frame={at,objects:[{id:2,runId:"a"}]};
+const snapshot={at,stations:[station],satellites:[{id:2,state_time:at,position_ecef_km:{x_ecef_km:6871,y_ecef_km:0,z_ecef_km:0},source:{run_id:"a",is_mock:false},rejection:null}],contacts:[{station_id:1,satellite_id:2,visible:true,reason:"visible"}]};
+test("contact requests include shown enabled stations only and do not depend on cone settings",()=>{
+  const all=[station,{...station,id:3},{...station,id:4,enabled:false}];
+  const shown=selectShownStations(all,true,[3]);
+  assert.deepEqual(contactRequest(shown,frame),{station_ids:[1],satellite_ids:[2],at});
+  assert.equal(contactScopeKey(selectShownStations(all,false,[]),frame,true),"");
+  assert.equal(contactScopeKey(shown,frame,false),"");
+  assert.notEqual(contactScopeKey(shown,frame,true),contactScopeKey(shown,{...frame,at:"2026-12-11T12:00:01Z"},true));
+});
+test("only matching backend-approved contacts can become render geometry",()=>{
+  assert.equal(selectContactLines(snapshot,[station],frame).length,1);
+  assert.deepEqual(selectContactLines(snapshot,[],frame),[]);
+  assert.deepEqual(selectContactLines(snapshot,[{...station,enabled:false}],frame),[]);
+  assert.deepEqual(selectContactLines(snapshot,[{...station,max_range_km:300}],frame),[]);
+  assert.deepEqual(selectContactLines(snapshot,[station],{...frame,objects:[{id:2,runId:"b"}]}),[]);
+  assert.deepEqual(selectContactLines(snapshot,[station],{...frame,at:"2026-12-11T12:00:01Z"}),[]);
+  assert.deepEqual(selectContactLines({...snapshot,contacts:[{...snapshot.contacts[0],visible:false}]},[station],frame),[]);
+});
+test("contact line uses true altitude rather than cone extent or nadir placement",()=>{
+  const line=selectContactLines(snapshot,[station],frame)[0];
+  const geometry=buildContactGeometry([line],8192);
+  assert.equal(geometry.globe.length,8);
+  assert.equal(geometry.globe[2],0);
+  assert.equal(geometry.globe[6],500000);
+  const distant=buildContactGeometry([{...line,target:[6371+35786,0,0]}],8192);
+  assert.equal(distant.globe[6],35786000);
+  assert.equal(buildContactGeometry([],8192).globe.length,0);
+});
+test("flat contact geometry clips antimeridian and poles without nonfinite values",()=>{
+  const line=selectContactLines(snapshot,[station],frame)[0];
+  for(const s of [{...line,station:{lat:0,lon:179},target:[-6870,-100,0]},{...line,station:{lat:90,lon:0},target:[0,0,6871]}]){
+    const geometry=buildContactGeometry([s],8192);
+    assert.ok([...geometry.globe,...geometry.flat].every(Number.isFinite));
+    for(let i=0;i<geometry.flat.length;i+=8){
+      for(const j of [i,i+1,i+4,i+5])assert.ok(geometry.flat[j]>=-.001&&geometry.flat[j]<=8192.001);
+      assert.ok(Math.abs(geometry.flat[i]-geometry.flat[i+4])<=4096.001);
+    }
+  }
+});
