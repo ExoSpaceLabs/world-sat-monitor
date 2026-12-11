@@ -206,3 +206,31 @@ geometry/run data. New products awaiting computation must be explicitly pending.
 Subsequent API and client increments must remove frame-triggered evaluation.
 This commit adds only the pure interval kernel and tests, not the persistence,
 worker, read API or replacement renderer. Existing snapshot path remains active.
+
+#### GS-04D persistence and worker
+
+PostgreSQL contact_products uses (run_id, station_id, geometry_key,
+algorithm_version) as its immutable product identity. Coverage and windows are
+compact JSON UTC interval arrays; a ready empty window list is valid. Missing
+row = pending; running/error/ready persisted, with attempts and retry_at.
+Foreign keys cascade station/run deletion. Superseded, obsolete-geometry or
+unmonitored products are pruned in bounded batches after retention (24h default).
+Physical geometry is fingerprinted without station name, activation or display
+preferences. The current monitored run is selected from satellite_current_state;
+active satellites and leased displayed group members are eligible. Older runs
+are not proactively backfilled. Protect leased groups in trajectory retention.
+
+The separate contact-predictor service uses the same backend image and a
+read-only mount of the atomically saved global settings file. Only enabled and
+shown stations are eligible, independent of cones and contact toggle. It polls
+for missing current generation pairs; no provider fetch, no propagation job
+modification. A PostgreSQL session advisory lock permits one calculation at a
+time (including multiple worker processes); claim commits before computation,
+crash leaves a reclaimable running row. Server-side cursor fetches 256 samples;
+recheck scope, geometry and current run every 128 samples and before publish.
+Retry failures with bounded exponential delay. No new computation for a ready
+matching key; hidden matching products can be reused. Missing coverage remains
+explicit. The worker's health port is 8012. API/live client still use the old
+snapshot implementation pending the cached read/client stages; do not treat
+this commit as a completed flicker fix. Reconciliation query and full backlog
+throughput still require constellation-scale qualification.
