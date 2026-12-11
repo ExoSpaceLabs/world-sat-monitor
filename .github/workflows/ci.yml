@@ -133,6 +133,11 @@ jobs:
           PYTHONPATH: backend
           DATABASE_URL: postgresql://worldsat:worldsat@localhost:5432/worldsat
         run: python backend/tests/integration_provider_group_import.py
+      - name: Verify persistent contact prediction lifecycle
+        env:
+          PYTHONPATH: backend
+          DATABASE_URL: postgresql://worldsat:worldsat@localhost:5432/worldsat
+        run: python backend/tests/integration_contact_products.py
 
   compose:
     name: Compose provider + propagator integration
@@ -182,6 +187,11 @@ jobs:
             sleep 2
           done
 
+          for attempt in {1..30}; do
+            if docker compose exec -T contact-predictor python -c "import json,urllib.request; d=json.load(urllib.request.urlopen('http://localhost:8012/health',timeout=2)); assert d['service']=='contact-predictor' and d['status']=='ok'"; then break; fi
+            if [ "$attempt" -eq 30 ]; then docker compose logs contact-predictor; exit 1; fi
+            sleep 2
+          done
           curl --fail --silent http://localhost:3000/api/v1/settings | grep 'prediction_hours'
           curl --fail --silent http://localhost:3000/api/v1/satellites | grep 'WORLDSAT-01'
           curl --fail --silent http://localhost:3000/api/v1/satellites | grep '999999999'

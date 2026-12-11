@@ -234,3 +234,10 @@ explicit. The worker's health port is 8012. API/live client still use the old
 snapshot implementation pending the cached read/client stages; do not treat
 this commit as a completed flicker fix. Reconciliation query and full backlog
 throughput still require constellation-scale qualification.
+
+CI qualification added: deterministic scope/cadence tests and real PostgreSQL
+integration for product persistence, no duplicate work on rename/show/hide or
+child toggles, physical-key invalidation, new generation, durable claim recovery,
+cancellation before publication, retry backoff, bounded cleanup and FK cascade.
+Compose qualification verifies the dedicated predictor health endpoint. This is
+not a constellation-scale throughput qualification of the contact worker.
