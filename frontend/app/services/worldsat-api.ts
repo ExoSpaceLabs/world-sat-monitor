@@ -1,4 +1,4 @@
-import {ecefTarget} from "../domain/contact";
+import {ecefTarget} from "../domain/contact.ts";
 import type {
   CatalogSearchResult,
   GroupOrbitalSourceStatus,

@@ -278,3 +278,17 @@ reports source freshness cutoff; wall and display time must both be valid.
 Sites capability boundary remains unchanged. Browser regression observes
 actual HTTP requests and verifies no snapshot requests or contact product
 reloads/dropouts across advancing position frames with ready products.
+
+#### GS-04D.6 initial scale qualification
+
+The contact benchmark adds 5,000 distinct completed runs and eight stations
+(40,000 ready product keys) to an isolated PostgreSQL fixture. It measures
+read_products at 100 and 512 satellites (800 / 4,096 pairs), with 12 synthetic
+windows plus coverage per product; measures idle reconciliation and one missing
+key at full fixture size. CI regression budgets: 2 s cached-read p95 and 1.5 s
+reconciliation p95. These are conservative engineering guards, not SLAs.
+Kernel timing separately measures eight station pairs against one synthetic
+14-day future + 48-hour history tiered trajectory and reports serial CPU-only
+backlog estimates. This is not a full 5,000-satellite worker completion or real
+orbit accuracy benchmark. Report the observed results before deciding further
+optimization or operational scope limits.

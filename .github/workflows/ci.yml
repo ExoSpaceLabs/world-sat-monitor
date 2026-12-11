@@ -95,6 +95,11 @@ jobs:
           PYTHONPATH: backend
           DATABASE_URL: postgresql://worldsat:worldsat@localhost:5432/worldsat
         run: python backend/tools/benchmark_constellation.py --sizes 100 1000 5000 --enforce
+      - name: Benchmark contact product reads and reconciliation
+        env:
+          PYTHONPATH: backend
+          DATABASE_URL: postgresql://worldsat:worldsat@localhost:5432/worldsat
+        run: python backend/tools/benchmark_contact_products.py --enforce
 
   legacy-migration:
     name: Legacy schema migration
