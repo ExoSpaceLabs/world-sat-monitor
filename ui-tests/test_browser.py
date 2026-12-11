@@ -739,3 +739,45 @@ class BrowserSmokeTests(unittest.TestCase):
         finally:
             for station in stations:
                 self.context.request.delete(BASE_URL+"/api/v1/ground-stations/"+str(station["id"]))
+
+    def test_ui_016_contact_api_persisted_ecef_snapshot(self):
+        capabilities=self.context.request.get(BASE_URL+"/api/v1/contacts/capabilities").json()
+        if TARGET=="sites":
+            self.assertFalse(capabilities["available"])
+            return
+        self.assertTrue(capabilities["available"])
+        self._open()
+        # The existing synthetic fixture is propagated and persisted by Compose.
+        response=self.context.request.get(BASE_URL+"/api/v1/satellites/999999999/position")
+        self.assertEqual(response.status,200,response.text())
+        state=response.json()
+        position=state["position"]
+        stations=[]
+        try:
+            for lat,lon,enabled in [(position["lat_deg"],position["lon_deg"],True),
+                                     (position["lat_deg"],position["lon_deg"],False)]:
+                created=self.context.request.post(BASE_URL+"/api/v1/ground-stations",data={
+                    "name":"QA-CONTACT-"+uuid.uuid4().hex[:8],"latitude_deg":lat,"longitude_deg":lon,
+                    "altitude_m":0,"min_elevation_deg":0,"max_range_km":None,"enabled":enabled})
+                self.assertEqual(created.status,201,created.text())
+                stations.append(created.json())
+            request={"station_ids":[s["id"] for s in stations],
+                     "satellite_ids":[state["satellite"]["id"]],"at":state["at"]}
+            contacts=self.context.request.post(BASE_URL+"/api/v1/contacts/current",data=request)
+            self.assertEqual(contacts.status,200,contacts.text())
+            snapshot=contacts.json()
+            self.assertEqual(snapshot["disabled_station_ids"],[stations[1]["id"]])
+            self.assertEqual(len(snapshot["contacts"]),1)
+            self.assertTrue(snapshot["contacts"][0]["visible"])
+            self.assertGreater(snapshot["contacts"][0]["elevation_deg"],85)
+            self.assertEqual(snapshot["satellites"][0]["source"]["run_id"],state["source"]["run_id"])
+            for axis in ("x_ecef_km","y_ecef_km","z_ecef_km"):
+                self.assertAlmostEqual(snapshot["satellites"][0]["position_ecef_km"][axis],position[axis],places=5)
+            self.assertFalse(snapshot["rf_verified"])
+            request["station_ids"]=[stations[1]["id"]]
+            empty=self.context.request.post(BASE_URL+"/api/v1/contacts/current",data=request).json()
+            self.assertEqual(empty["contacts"],[])
+            self.assertEqual(empty["satellites"],[])
+        finally:
+            for station in stations:
+                self.context.request.delete(BASE_URL+"/api/v1/ground-stations/"+str(station["id"]))

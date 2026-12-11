@@ -122,3 +122,28 @@ responses when scope changes; backend additionally rejects/skips disabled
 stations before numerical evaluation. Camera occlusion is not a visibility
 preference. Future explicit analysis requests are separate from live rendering
 scope and may choose enabled stations regardless of their map display setting.
+
+### GS-04B contact snapshot contract (Compose)
+
+GET /api/v1/contacts/capabilities reports availability and request limits.
+POST /api/v1/contacts/current accepts explicit station_ids, satellite_ids and
+at (timezone-aware simulation UTC). Limits: 200 stations, 512 satellites,
+4096 pairs per request, timestamp within 15 days of current UTC. Duplicate IDs
+are deduplicated; over-budget requests rejected, never silently truncated.
+Only enabled requested stations are evaluated. Missing and disabled IDs are
+reported; if all requested stations are excluded, no orbital query is performed.
+Satellite selection does not enforce active status (group members can be displayed
+without individual activation). Clients must supply only shown station IDs for
+live visualization. Map visibility is not stored in physical station records.
+
+A single bounded query reads the latest completed covering run and ECEF sample
+brackets, in a repeatable-read read-only transaction. Uses the same interpolation
+as position endpoints; no upstream fetch or SGP4 execution in the request.
+No extrapolation; reject gaps above the maximum configured cadence + 1 s.
+Element freshness uses existing provider policy at max(request time, wall UTC);
+stale/unknown non-mock sources fail closed. Synthetic fixtures remain explicitly
+marked. Each satellite carries state time, ECEF, run/element IDs, epoch, age,
+freshness and bracket timestamps. Range rate is approximate linear ECEF sample
+slope, null at a single exact sample. Each pair reports geometry, visibility
+and rejection reason; no actual RF claim. Sites capability explicitly unavailable
+until a separately qualified adapter is implemented. No fake contact lines.
