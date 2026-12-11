@@ -170,3 +170,8 @@ empty buffers when no qualified contacts are available, avoiding per-frame
 WebGL resource churn. Automated tests cover scope exclusion, run/time matching,
 true altitude and flat-world clipping, actual Compose snapshot integration and
 live cone-independent request suppression. Native browser qualification pending.
+
+Group regression also verifies that switching into a real fixture group and
+changing its marker placement to Nadir retains the contact line at orbital
+altitude, using geometry-derived maximum altitude diagnostics. Single/Group
+selection clears obsolete contact frames before the next position update.

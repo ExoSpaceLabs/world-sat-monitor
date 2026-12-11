@@ -790,6 +790,7 @@ class BrowserSmokeTests(unittest.TestCase):
         state=response.json()
         position=state["position"]
         stations=[]
+        group_id=None
         requests=[]
         def observe(request):
             if request.method=="POST" and request.url.endswith("/api/v1/contacts/current"):
@@ -803,6 +804,12 @@ class BrowserSmokeTests(unittest.TestCase):
                     "altitude_m":0,"min_elevation_deg":0,"max_range_km":None,"enabled":enabled})
                 self.assertEqual(created.status,201,created.text())
                 stations.append(created.json())
+            group_name="QA-CONTACT-GROUP-"+uuid.uuid4().hex[:8]
+            group_response=self.context.request.post(BASE_URL+"/api/v1/groups",data={"name":group_name,"group_type":"custom"})
+            self.assertEqual(group_response.status,201,group_response.text())
+            group_id=group_response.json()["id"]
+            member=self.context.request.post(BASE_URL+f"/api/v1/groups/{group_id}/members",data={"satellite_id":state["satellite"]["id"]})
+            self.assertEqual(member.status,201,member.text())
             settings=self.context.request.get(BASE_URL+"/api/v1/settings").json()
             settings["map"]["time_scale"]=0
             settings["map"]["ground_station_hidden_marker_ids"]=[stations[1]["id"]]
@@ -843,6 +850,28 @@ class BrowserSmokeTests(unittest.TestCase):
             count=len(requests)
             self.page.wait_for_timeout(1200)
             self.assertEqual(len(requests),count,"Disabled contact toggle did not stop processing")
+            panel.get_by_label("Contact lines",exact=True).check()
+            expect(status).to_have_attribute("data-links","1",timeout=30000)
+            self.page.get_by_role("group",name="Display mode").get_by_role("button",name="GROUP",exact=True).click()
+            listing=self.page.get_by_label("Group display list")
+            group=listing.locator(".group-display-row").filter(has_text=group_name)
+            expect(group).to_be_visible(timeout=15000)
+            group.click()
+            expect(self.page.locator("footer")).to_contain_text("1/1 POSITIONS READY",timeout=30000)
+            expect(status).to_have_attribute("data-links","1",timeout=30000)
+            expect(status).to_have_attribute("data-ready","true",timeout=30000)
+            self.assertGreater(int(status.get_attribute("data-max-altitude-m")),100000)
+            trigger=self.page.get_by_role("button",name="Open settings",exact=True)
+            if trigger.get_attribute("aria-expanded")!="true":
+                trigger.click()
+            self.page.get_by_label("Application settings",exact=True).get_by_role("tab",name="ORBITAL",exact=True).click()
+            orbit=self.page.get_by_label("Group settings",exact=True)
+            orbit.get_by_role("button",name="NADIR",exact=True).click()
+            expect(status).to_have_attribute("data-links","1",timeout=30000)
+            self.assertGreater(int(status.get_attribute("data-max-altitude-m")),100000)
+            self._capture_globe("contact-group-nadir")
         finally:
+            if group_id is not None:
+                self.context.request.delete(BASE_URL+f"/api/v1/groups/{group_id}")
             for station in stations:
                 self.context.request.delete(BASE_URL+"/api/v1/ground-stations/"+str(station["id"]))

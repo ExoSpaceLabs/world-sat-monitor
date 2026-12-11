@@ -191,6 +191,7 @@ export function WorldSatMonitor() {
     setSingleContactFrame(null);
     setPositionInterpolated(false);
     setGroupPositions([]);
+    setGroupContactFrame(null);
     setOrbitDebug(EMPTY_ORBIT_DEBUG);
     if (changedSatellite) {
       setSatelliteTrack([]);
@@ -467,6 +468,8 @@ export function WorldSatMonitor() {
     setEffectivePathResolution(null);
     setOrbitDebug(EMPTY_ORBIT_DEBUG);
     setGroupPositions([]);
+    setGroupContactFrame(null);
+    setSingleContactFrame(null);
     setObjectsOpen(false);
     setGroupsOpen(true);
     setDetailsOpen(true);
@@ -499,7 +502,7 @@ export function WorldSatMonitor() {
   const mapProjection = mapSession?.map.getProjection().type ?? "--";
   const selectedPositionReady = displayTarget.kind === "satellite" && positionReady && satellite.norad === selectedNoradId;
   const visibleGroupPositions = displayTarget.kind === "group" ? groupPositions : [];
-  const contactFrame=displayTarget.kind==="satellite"?(selectedPositionReady&&singleContactFrame?.noradId===displayedSatelliteNoradId?singleContactFrame:null):(groupContactFrame?.groupId===displayedGroupId?groupContactFrame:null);
+  const contactFrame=displayTarget.kind==="satellite"?(selectedPositionReady&&singleContactFrame?.noradId===displayedSatelliteNoradId?singleContactFrame:null):(visibleGroupPositions.length&&groupContactFrame?.groupId===displayedGroupId?groupContactFrame:null);
   const contactDisplay=useLiveContacts(shownGroundStations,contactFrame,settingsLoaded&&appSettings.map.ground_stations_visible&&appSettings.map.ground_station_contacts_visible);
   const listPanelOpen = objectsOpen || groupsOpen;
 

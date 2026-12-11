@@ -115,6 +115,7 @@ class ContactLayer implements CustomLayerInterface{
       gl.enableVertexAttribArray(s.vertex);gl.vertexAttribPointer(s.vertex,3,gl.FLOAT,false,16,0);
       gl.enableVertexAttribArray(s.mock);gl.vertexAttribPointer(s.mock,1,gl.FLOAT,false,16,12);
       gl.drawArrays(gl.LINES,0,vertices);
+      const glError=gl.getError();if(glError!==gl.NO_ERROR)throw Error("Contact WebGL error 0x"+glError.toString(16));
       this.status({ready:true,vertices,error:null});
     }catch(error){this.failed=true;this.status({ready:false,vertices:0,error:error instanceof Error?error.message:String(error)});}
     finally{
@@ -134,6 +135,7 @@ export function GroundStationContactLayer({mapSession,lines,active}:{mapSession:
   const [status,setStatus]=useState<Report>(EMPTY);
   const ref=useRef<ContactLayer|null>(null);
   const geometry=useMemo(()=>active&&mapSession?buildContactGeometry(lines,mapSession.maplibre.EXTENT):null,[active,mapSession,lines]);
+  const maxAltitude=useMemo(()=>geometry?.globe.reduce((maximum,value,index)=>index%4===2?Math.max(maximum,value):maximum,0)??0,[geometry]);
   const geometryRef=useRef(geometry);
   useEffect(()=>{geometryRef.current=geometry;if(geometry)ref.current?.update(geometry);},[geometry]);
   useEffect(()=>{
@@ -146,5 +148,5 @@ export function GroundStationContactLayer({mapSession,lines,active}:{mapSession:
     catch(e){const error=e instanceof Error?e.message:String(e);queueMicrotask(()=>{if(live)setStatus({ready:false,vertices:0,error});});}
     return()=>{live=false;if(ref.current===layer){if(map.getLayer(ID))map.removeLayer(ID);ref.current=null;}};
   },[active,mapSession]);
-  return <span hidden={!active||!status.error} className="gs-cone-status" role={active&&status.error?"alert":undefined} data-layer="ground-station-contacts" data-ready={active&&status.ready?"true":"false"} data-vertices={active&&lines.length?status.vertices:0} data-links={active?lines.length:0}>{active&&status.error?"Contact rendering failed: "+status.error:null}</span>;
+  return <span hidden={!active||!status.error} className="gs-cone-status" role={active&&status.error?"alert":undefined} data-layer="ground-station-contacts" data-ready={active&&status.ready?"true":"false"} data-vertices={active&&lines.length?status.vertices:0} data-links={active?lines.length:0} data-max-altitude-m={active?Math.round(maxAltitude):0}>{active&&status.error?"Contact rendering failed: "+status.error:null}</span>;
 }
