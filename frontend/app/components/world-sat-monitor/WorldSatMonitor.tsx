@@ -10,7 +10,7 @@ import {GroundStationConeLayer} from "../ground-stations/GroundStationConeLayer"
 import {GroundStationPanel} from "../ground-stations/GroundStationPanel";
 import {GroundStationContactLayer} from "../ground-stations/GroundStationContactLayer";
 import {useLiveContacts} from "../ground-stations/useLiveContacts";
-import type {ContactFrame} from "../../domain/contact";
+import {ecefTarget,type ContactRenderFrame} from "../../domain/contact";
 import {selectShownStations,type GroundStation} from "../../domain/ground-station";
 import {listGroundStations} from "../../services/ground-stations-api";
 import {GroupSatelliteLayer} from "../groups/GroupSatelliteLayer";
@@ -106,8 +106,8 @@ export function WorldSatMonitor() {
   const [satelliteGroups, setSatelliteGroups] = useState<SatelliteGroup[]>([]);
   const [displayTarget, setDisplayTarget] = useState<DisplayTarget>({kind: "satellite", noradId: MOCK_SATELLITE.norad});
   const [groupPositions, setGroupPositions] = useState<GroupPosition[]>([]);
-  const [singleContactFrame,setSingleContactFrame]=useState<(ContactFrame&{noradId:string})|null>(null);
-  const [groupContactFrame,setGroupContactFrame]=useState<(ContactFrame&{groupId:number})|null>(null);
+  const [singleContactFrame,setSingleContactFrame]=useState<(ContactRenderFrame&{noradId:string})|null>(null);
+  const [groupContactFrame,setGroupContactFrame]=useState<(ContactRenderFrame&{groupId:number})|null>(null);
   const [selectedNoradId, setSelectedNoradId] = useState(MOCK_SATELLITE.norad);
   const [satellite, setSatellite] = useState<Satellite>(MOCK_SATELLITE);
   const [satelliteTrack, setSatelliteTrack] = useState<SatelliteTrackPoint[]>([]);
@@ -304,7 +304,7 @@ export function WorldSatMonitor() {
         const result = await getSatellitePosition(displayedSatelliteNoradId, nowRef.current);
         if (!cancelled) {
           setSatellite(result.satellite);
-          setSingleContactFrame({at:result.stateTime,objects:[{id:result.satelliteId,runId:result.runId}],noradId:displayedSatelliteNoradId});
+          setSingleContactFrame({at:result.stateTime,objects:[{id:result.satelliteId,runId:result.runId,target:result.positionEcef}],noradId:displayedSatelliteNoradId});
           setSatelliteIsMock(result.isMock);
           setPositionInterpolated(result.interpolated);
           setPositionReady(true);
@@ -357,7 +357,7 @@ export function WorldSatMonitor() {
         if (!cancelled) {
           setGroupPositions(positions);
           const first=positions.find(p=>p.position&&p.satellite.norad_id&&p.state_time&&p.source);
-          setGroupContactFrame(first?.state_time?{at:first.state_time,groupId:displayedGroupId,objects:positions.filter(p=>p.position&&p.satellite.norad_id&&p.state_time===first.state_time&&p.source).map(p=>({id:p.satellite.id,runId:p.source!.run_id}))}:null);
+          setGroupContactFrame(first?.state_time?{at:first.state_time,groupId:displayedGroupId,objects:positions.filter(p=>p.position&&p.satellite.norad_id&&p.state_time===first.state_time&&p.source).map(p=>({id:p.satellite.id,runId:p.source!.run_id,target:ecefTarget(p.position)}))}:null);
           setApiState("online");
         }
       } catch {

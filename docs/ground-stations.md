@@ -258,3 +258,23 @@ enqueue, propagation or point geometry calculations. The same read contract is
 reusable for the future timeline. Current snapshot endpoint retained for
 explicit diagnostic/analysis calculations, not intended for live rendering.
 Sites returns 501 for products until a compatible adapter exists.
+
+#### GS-04D.5 cache-driven contact renderer
+
+Single and group position responses provide actual ECEF endpoints. The live
+client builds an eligibility key from committed physical station parameters
+and exact displayed satellite/run IDs only; timestamp and ECEF changes do not
+invalidate the key. It reads /contacts/products once for a ready scope, and
+retries pending/running/error products every two seconds (transport errors
+back off to five seconds). It never calls /contacts/current. Ready products
+remain usable during ordinary position updates and while other pairs load;
+only backend-qualified intervals, matching geometry/run and valid source age
+can generate lines. A new unmatched run or changed station must wait for its
+product, never inherit an old geometry. Backend interval membership is tested
+at the displayed position time using binary search; no visibility calculation
+in the browser. At a new generation pending products can temporarily suppress
+lines, which is an explicit limitation, not ordinary frame flicker. The API
+reports source freshness cutoff; wall and display time must both be valid.
+Sites capability boundary remains unchanged. Browser regression observes
+actual HTTP requests and verifies no snapshot requests or contact product
+reloads/dropouts across advancing position frames with ready products.

@@ -45,3 +45,39 @@ test("flat contact geometry clips antimeridian and poles without nonfinite value
     }
   }
 });
+
+
+import {productScopeKey,productRequestFromScope,selectProductLines,productNeedsRefresh,ecefTarget} from "../app/domain/contact.ts";
+test("cached scope changes only with physical station geometry or propagation generation",()=>{
+  const readyFrame={at,objects:[{id:2,runId:"a",target:[6871,0,0]}]};
+  const key=productScopeKey([station],readyFrame,true);
+  assert.deepEqual(productRequestFromScope(key),{station_ids:[1],runs:[{satellite_id:2,run_id:"a"}]});
+  assert.equal(productScopeKey([{...station,name:"renamed",updated_at:"later"}],{at:"2026-12-11T12:00:01Z",objects:[{id:2,runId:"a",target:[6871,50,0]}]},true),key);
+  assert.notEqual(productScopeKey([{...station,min_elevation_deg:20}],readyFrame,true),key);
+  assert.notEqual(productScopeKey([station],{...readyFrame,objects:[{id:2,runId:"b",target:[6871,0,0]}]},true),key);
+  assert.equal(productScopeKey([station],readyFrame,false),"");
+  assert.equal(productScopeKey([{...station,enabled:false}],readyFrame,true),"");
+  assert.deepEqual(ecefTarget({x_ecef_km:1,y_ecef_km:2,z_ecef_km:3}),[1,2,3]);
+  assert.equal(ecefTarget({x_ecef_km:1,y_ecef_km:NaN,z_ecef_km:3}),null);
+});
+test("cached products drive half-open time membership and moving orbital endpoints",()=>{
+  const readyFrame={at,objects:[{id:2,runId:"a",target:[6871,0,0]}]};
+  const interval={start:at,end:"2026-12-11T12:05:00Z"};
+  const cached={stations:[{...station,geometry_key:"g"}],
+    runs:[{satellite_id:2,run_id:"a",is_mock:false,freshness:"fresh",valid_until:"2026-12-12T12:00:00Z"}],
+    products:[{station_id:1,satellite_id:2,run_id:"a",geometry_key:"g",status:"ready",coverage:[interval],windows:[interval]}]};
+  const wall=Date.parse(at);
+  assert.equal(productNeedsRefresh(cached),false);
+  assert.equal(selectProductLines(cached,[station],readyFrame,wall).length,1);
+  const moved={at:"2026-12-11T12:00:01Z",objects:[{id:2,runId:"a",target:[6871,20,0]}]};
+  assert.deepEqual(selectProductLines(cached,[station],moved,wall)[0].target,[6871,20,0]);
+  assert.equal(selectProductLines(cached,[station],{...moved,at:interval.end},wall).length,0);
+  assert.equal(selectProductLines(cached,[station],moved,Date.parse("2026-12-12T12:00:00Z")).length,0);
+  assert.equal(selectProductLines(cached,[{...station,max_range_km:100}],moved,wall).length,0);
+  assert.equal(selectProductLines(cached,[],moved,wall).length,0);
+  assert.equal(selectProductLines(cached,[station],{...moved,objects:[{...moved.objects[0],runId:"b"}]},wall).length,0);
+  const pending={...cached,products:[{...cached.products[0],status:"pending"}]};
+  assert.equal(productNeedsRefresh(pending),true);
+  assert.equal(selectProductLines(pending,[station],moved,wall).length,0);
+  assert.equal(selectProductLines({...cached,products:[{...cached.products[0],coverage:[]}]},[station],moved,wall).length,0);
+});

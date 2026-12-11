@@ -1,3 +1,4 @@
+import {ecefTarget} from "../domain/contact";
 import type {
   CatalogSearchResult,
   GroupOrbitalSourceStatus,
@@ -58,7 +59,7 @@ const DEFAULT_APP_SETTINGS: AppSettings = {
 type PositionResponse = {
   satellite: {id: number; norad_id: string | null; name: string; active: boolean};
   at: string;
-  position: {lat_deg: number; lon_deg: number; altitude_km: number; heading_deg: number};
+  position: {lat_deg: number; lon_deg: number; altitude_km: number; heading_deg: number; x_ecef_km?:number; y_ecef_km?:number; z_ecef_km?:number};
   interpolated: boolean;
   source: {run_id?: string; is_mock: boolean; step_seconds: number; source_element_set_id: number | null};
 };
@@ -266,7 +267,7 @@ export function releaseSatelliteGroupDisplay(groupId: number): Promise<void> {
   return requestJson<void>(`/api/v1/groups/${groupId}/display`, {method: "DELETE"});
 }
 
-export async function getSatellitePosition(noradId: number | string, at: Date): Promise<{satellite: Satellite; isMock: boolean; interpolated: boolean; stateTime:string; satelliteId:number; runId:string|null}> {
+export async function getSatellitePosition(noradId: number | string, at: Date): Promise<{satellite: Satellite; isMock: boolean; interpolated: boolean; stateTime:string; satelliteId:number; runId:string|null; positionEcef:[number,number,number]|null}> {
   const payload = await requestJson<PositionResponse>(`/api/v1/satellites/${encodeURIComponent(String(noradId))}/position?at=${encodeURIComponent(at.toISOString())}`);
   return {
     satellite: {
@@ -279,7 +280,7 @@ export async function getSatellitePosition(noradId: number | string, at: Date): 
     },
     isMock: payload.source.is_mock,
     interpolated: payload.interpolated,
-    stateTime:payload.at,satelliteId:payload.satellite.id,runId:payload.source.run_id??null,
+    stateTime:payload.at,satelliteId:payload.satellite.id,runId:payload.source.run_id??null,positionEcef:ecefTarget(payload.position),
   };
 }
 

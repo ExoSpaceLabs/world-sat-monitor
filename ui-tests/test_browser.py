@@ -792,9 +792,15 @@ class BrowserSmokeTests(unittest.TestCase):
         stations=[]
         group_id=None
         requests=[]
+        snapshot_requests=[]
+        position_requests=[]
         def observe(request):
-            if request.method=="POST" and request.url.endswith("/api/v1/contacts/current"):
+            if request.method=="POST" and request.url.endswith("/api/v1/contacts/products"):
                 requests.append(request.post_data_json)
+            if request.method=="POST" and request.url.endswith("/api/v1/contacts/current"):
+                snapshot_requests.append(request.url)
+            if request.method=="GET" and "/api/v1/satellites/999999999/position?" in request.url:
+                position_requests.append(request.url)
         self.page.on("request",observe)
         try:
             for index,enabled in enumerate([True,True,False]):
@@ -811,7 +817,7 @@ class BrowserSmokeTests(unittest.TestCase):
             member=self.context.request.post(BASE_URL+f"/api/v1/groups/{group_id}/members",data={"satellite_id":state["satellite"]["id"]})
             self.assertEqual(member.status,201,member.text())
             settings=self.context.request.get(BASE_URL+"/api/v1/settings").json()
-            settings["map"]["time_scale"]=0
+            settings["map"]["time_scale"]=1
             settings["map"]["ground_station_hidden_marker_ids"]=[stations[1]["id"]]
             self.assertEqual(self.context.request.put(BASE_URL+"/api/v1/settings",data=settings).status,200)
             self._open()
@@ -826,6 +832,25 @@ class BrowserSmokeTests(unittest.TestCase):
             self.assertTrue(requests)
             self.assertEqual(requests[-1]["station_ids"],[stations[0]["id"]])
             self._capture_globe("contact-line-without-cone")
+            # Ready product remains applicable across changing position frames.
+            self.page.evaluate("""() => {
+                window.contactDrops=0;
+                const target=document.querySelector("[data-layer=ground-station-contacts]");
+                const observer=new MutationObserver(records=>{
+                    for(const change of records)if(change.oldValue==="0"||target.getAttribute("data-links")==="0")window.contactDrops++;
+                });
+                observer.observe(target,{attributes:true,attributeFilter:["data-links"],attributeOldValue:true});
+                window.contactObserver=observer;
+            }""")
+            ready_requests=len(requests)
+            first_positions=len(position_requests)
+            self.page.wait_for_timeout(3500)
+            self.assertGreater(len(position_requests),first_positions)
+            self.assertGreater(len(set(position_requests)),1)
+            self.assertEqual(len(requests),ready_requests,"Ready contact product reloaded per frame")
+            self.assertEqual(self.page.evaluate("window.contactDrops"),0,"Contact line disappeared during ordinary frame updates")
+            self.page.evaluate("window.contactObserver.disconnect()")
+            self.assertEqual(snapshot_requests,[],"Renderer must never call diagnostic snapshot API")
             panel.get_by_label("Visibility cones",exact=True).check()
             expect(self.page.locator("[data-layer='ground-station-cones']")).not_to_have_attribute("data-vertices","0")
             panel.get_by_label("Visibility cones",exact=True).uncheck()
@@ -870,6 +895,7 @@ class BrowserSmokeTests(unittest.TestCase):
             expect(status).to_have_attribute("data-links","1",timeout=30000)
             self.assertGreater(int(status.get_attribute("data-max-altitude-m")),100000)
             self._capture_globe("contact-group-nadir")
+            self.assertEqual(snapshot_requests,[],"Group renderer must use cached products only")
         finally:
             if group_id is not None:
                 self.context.request.delete(BASE_URL+f"/api/v1/groups/{group_id}")
