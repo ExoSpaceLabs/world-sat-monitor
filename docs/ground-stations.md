@@ -175,3 +175,34 @@ Group regression also verifies that switching into a real fixture group and
 changing its marker placement to Nadir retains the contact line at orbital
 altitude, using geometry-derived maximum altitude diagnostics. Single/Group
 selection clears obsolete contact frames before the next position update.
+
+### GS-04D: precomputed contact products (#62, architecture correction)
+
+Native acceptance of the snapshot implementation: 18/19 PASS; Group/Nadir
+native test unavailable with current satellites (automated test passed in CI
+#524). The live line briefly disappears while the next snapshot is calculated.
+This is not the final architecture. The live renderer will consume persisted
+backend contact products rather than request numerical evaluation for each
+position update. PR #58 stays draft until the replacement is qualified.
+
+Products are keyed by propagation run, station ID, physical geometry hash and
+algorithm/policy version. Store compact half-open UTC coverage and visibility
+intervals, with explicit readiness/provenance; empty visibility with known
+coverage is not equivalent to unavailable data. The initial interval kernel
+partitions each valid ECEF linear interpolation segment at analytic candidate
+boundaries and classifies intervals using the existing WGS84 point kernel.
+This handles interior-only short windows without requiring a positive stored
+sample. It is not independent SGP4 boundary refinement or RF qualification.
+Future #47 must address propagation/interpolation accuracy and pass metrics.
+
+Planned backend stage reconciles completed propagation runs with enabled and
+shown stations and uses bounded durable work. Physical station changes and new
+runs invalidate affected keys; display-only changes do not. Hiding/disabling
+stations suppresses new live jobs and lines. Re-show can reuse valid products or
+backfill missing ones. Contact-line toggle remains independent of cone controls;
+proposed eager products for enabled/shown stations allow instant line toggling.
+Retain valid matching generations across refreshes; never apply stale or mismatched
+geometry/run data. New products awaiting computation must be explicitly pending.
+Subsequent API and client increments must remove frame-triggered evaluation.
+This commit adds only the pure interval kernel and tests, not the persistence,
+worker, read API or replacement renderer. Existing snapshot path remains active.
