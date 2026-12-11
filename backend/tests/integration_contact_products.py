@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from app.contact_intervals import ALGORITHM_VERSION, build_contact_intervals
 from app.contact_service import run_contact_once
+from app.contact_products_api import ProductSelection, contact_products
 from app.contact_store import CONTACT_WORKER_LOCK, prune_contact_products
 from app.db import connect
 from app.migrations import migrate_schema
@@ -89,6 +90,19 @@ try:
         assert p["algorithm_version"]==ALGORITHM_VERSION
         assert len(p["coverage"])==1 and p["windows"]==p["coverage"]
         assert not rows_for(run1,hidden) and not rows_for(run1,disabled)
+        selection=ProductSelection(station_ids=[station,hidden,disabled],runs=[{"satellite_id":satellite_id,"run_id":run1}])
+        before_read=rows_for(run1,station)
+        with patch("app.contact_intervals.build_contact_intervals",side_effect=AssertionError("read must not calculate")):
+            cached=contact_products(selection)
+        assert cached["disabled_station_ids"]==[disabled]
+        assert cached["runs"][0]["is_mock"] is True
+        assert cached["runs"][0]["valid_until"] is None
+        by_station={v["station_id"]:v for v in cached["products"]}
+        assert by_station[station]["status"]=="ready" and by_station[station]["windows"]==p["windows"]
+        assert by_station[hidden]["status"]=="pending" and by_station[hidden]["windows"]==[]
+        assert rows_for(run1,station)==before_read
+        wrong=contact_products(ProductSelection(station_ids=[station],runs=[{"satellite_id":satellite_id+1000000,"run_id":run1}]))
+        assert not wrong["products"] and wrong["unavailable_run_ids"]==[str(run1)]
         # Child display settings and station rename do not change the key.
         scope(contact=True)
         with connect() as connection:
@@ -109,6 +123,9 @@ try:
         assert len(records)==2
         q=next(row for row in records if row["geometry_key"]!=p["geometry_key"])
         assert q["status"]=="ready" and q["coverage"] and q["windows"]==[]
+        current=contact_products(selection)
+        assert next(v for v in current["products"] if v["station_id"]==station)["geometry_key"]==q["geometry_key"]
+        assert next(v for v in current["products"] if v["station_id"]==station)["windows"]==[]
         # New propagation generation -> new product; old generation retained.
         run2=create_run(now+timedelta(seconds=1))
         # Simulate the durable claim left by a crashed process.

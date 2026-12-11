@@ -52,7 +52,8 @@ def contact_capabilities():
     return {"available": True, "max_stations": MAX_STATIONS,
             "max_satellites": MAX_SATELLITES, "max_pairs": MAX_PAIRS,
             "max_time_offset_days": MAX_TIME_OFFSET.days,
-            "model": "wgs84-geometric", "rf_verified": False}
+            "model": "wgs84-geometric", "rf_verified": False,
+            "precomputed_products": True}
 
 
 def load_contact_states(connection, satellite_ids: list[int], at: datetime):

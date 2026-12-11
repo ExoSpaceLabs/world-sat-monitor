@@ -241,3 +241,20 @@ child toggles, physical-key invalidation, new generation, durable claim recovery
 cancellation before publication, retry backoff, bounded cleanup and FK cascade.
 Compose qualification verifies the dedicated predictor health endpoint. This is
 not a constellation-scale throughput qualification of the contact worker.
+
+#### GS-04D.4 cached read contract
+
+POST /api/v1/contacts/products accepts station_ids and runs (one exact
+satellite_id/run_id per satellite), no display timestamp. Uses current committed
+station geometry keys and the algorithm version. Returns source provenance,
+validity cutoff, coverage and windows for ready products, explicit pending,
+running, error or unavailable status, missing/disabled station and unavailable
+run lists. Matching old retained products may be read; missing old generations
+are unavailable rather than enqueued. Ready empty windows with valid coverage
+mean no contact. Bounds: 200 stations, 512 satellites, 4096 pairs, 100000
+interval records per response; over-budget requests rejected explicitly.
+Read-only repeatable-read transaction, no scans of trajectory samples, worker
+enqueue, propagation or point geometry calculations. The same read contract is
+reusable for the future timeline. Current snapshot endpoint retained for
+explicit diagnostic/analysis calculations, not intended for live rendering.
+Sites returns 501 for products until a compatible adapter exists.

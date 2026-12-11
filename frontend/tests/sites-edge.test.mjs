@@ -88,6 +88,7 @@ test("Sites initializes real D1, persists settings, and isolates guests", {timeo
 
     const capabilities=await (await call("contacts/capabilities",cookie)).json();
     assert.equal(capabilities.available,false);
+    assert.equal((await call("contacts/products",cookie,"POST",{station_ids:[1],runs:[]})).status,501);
     assert.equal((await call("contacts/current",cookie,"POST",{station_ids:[1],satellite_ids:[1],at:new Date().toISOString()})).status,501);
     const gsInput={name:"QA station",latitude_deg:10,longitude_deg:180,altitude_m:0,min_elevation_deg:10,enabled:true};
     const gs=await (await call("ground-stations",cookie,"POST",gsInput)).json();
