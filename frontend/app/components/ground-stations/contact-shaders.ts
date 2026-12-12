@@ -30,11 +30,17 @@ in float v_mock;
 uniform vec3 u_camera;
 uniform float u_globe;
 uniform float u_street;
+uniform float u_surface;
 out vec4 fragColor;
 void main(){
   vec3 color=v_mock>0.5?vec3(0.98,0.70,0.26):vec3(0.32,0.86,0.57);
   bool overEarth=u_globe<0.5;
-  if(u_globe>0.5){
+  if(u_globe>0.5&&u_surface>0.5){
+    // Surface arcs are tessellated chords. Normalize interpolated points
+    // before limb testing so microscopic chord sag does not hide them.
+    if(dot(normalize(v_world),u_camera)<=1.0)discard;
+    overEarth=true;
+  }else if(u_globe>0.5){
     vec3 ray=v_world-u_camera;
     float a=dot(ray,ray);
     if(a>0.0){

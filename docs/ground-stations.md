@@ -341,3 +341,21 @@ limb, front-facing anchor, and intentional depth/occlusion negative controls.
 This isolates shader correctness; repeat the actual map rotation on a native
 browser before merge. Globe contact lines no longer use shared terrain depth,
 so Earth masking is analytic rather than map depth-buffer based.
+
+#### Nadir presentation follow-up (supersedes prior true-altitude-in-Nadir rule)
+
+Single (orbit.path.mode=ground) and Group (marker_placement=nadir) use the
+same surface presentation policy. Enabled, shown station markers/names remain.
+Visibility volumes are suspended in Nadir even when enabled in saved settings;
+returning to Orbit restores them. Controls still edit saved preferences. A
+backend-qualified contact is represented by a zero-elevation shortest
+geodesic arc on the display sphere from the station to the satellite subpoint
+(tessellated at <=1 degree, antimeridian clipping on flat map). This is a
+schematic geographic association, not the physical slant path. Surface limb
+masking is based on the camera tangent plane; Orbit retains the accepted
+far-altitude and finite-ray occlusion shader. No changes to product generation,
+physical visibility, API scope, freshness or capacity. Switching representation
+alone must not invalidate products or alter persisted station configuration.
+If the subpoint coincides with the station, the surface arc has zero length.
+Native visual verification is required; browser test checks mode switches,
+geometry altitude, volume suspension and preference restoration.

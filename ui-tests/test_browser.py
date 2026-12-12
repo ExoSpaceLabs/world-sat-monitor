@@ -531,6 +531,7 @@ class BrowserSmokeTests(unittest.TestCase):
 
     def test_ui_014_ground_station_cones_render_and_persist(self):
         self._open()
+        self._settings("ORBITAL").get_by_role("button",name="ORBIT",exact=True).click()
         name = "QA-CONE-" + uuid.uuid4().hex[:8]
         station = self.context.request.post(BASE_URL + "/api/v1/ground-stations", data={
             "name": name, "latitude_deg": 18, "longitude_deg": 13,
@@ -675,6 +676,7 @@ class BrowserSmokeTests(unittest.TestCase):
 
     def test_ui_015_street_with_mixed_visibility_volumes_and_restart(self):
         self._open()
+        self._settings("ORBITAL").get_by_role("button",name="ORBIT",exact=True).click()
         stations=[]
         try:
             for index, (lat, lon, nominal) in enumerate([(18,13,1000),(38,30,35786),(65,-10,None)]):
@@ -818,6 +820,7 @@ class BrowserSmokeTests(unittest.TestCase):
             self.assertEqual(member.status,201,member.text())
             settings=self.context.request.get(BASE_URL+"/api/v1/settings").json()
             settings["map"]["time_scale"]=1
+            settings["orbit"]["path"]["mode"]="orbit"
             settings["map"]["ground_station_hidden_marker_ids"]=[stations[1]["id"]]
             self.assertEqual(self.context.request.put(BASE_URL+"/api/v1/settings",data=settings).status,200)
             self._open()
@@ -877,6 +880,20 @@ class BrowserSmokeTests(unittest.TestCase):
             self.assertEqual(len(requests),count,"Disabled contact toggle did not stop processing")
             panel.get_by_label("Contact lines",exact=True).check()
             expect(status).to_have_attribute("data-links","1",timeout=30000)
+            panel.get_by_label("Visibility cones",exact=True).check()
+            cone_status=self.page.locator("[data-layer='ground-station-cones']")
+            expect(cone_status).not_to_have_attribute("data-vertices","0")
+            orbital=self._settings("ORBITAL")
+            orbital.get_by_role("button",name="NADIR",exact=True).click()
+            expect(status).to_have_attribute("data-placement","nadir")
+            expect(status).to_have_attribute("data-max-altitude-m","0")
+            expect(status).to_have_attribute("data-links","1")
+            expect(cone_status).to_have_attribute("data-vertices","0")
+            expect(self._settings("GROUND STATIONS").get_by_label("Visibility cones",exact=True)).to_be_checked()
+            self._settings("ORBITAL").get_by_role("button",name="ORBIT",exact=True).click()
+            expect(status).to_have_attribute("data-placement","orbit")
+            expect(status).not_to_have_attribute("data-max-altitude-m","0")
+            expect(cone_status).not_to_have_attribute("data-vertices","0")
             self.page.get_by_role("group",name="Display mode").get_by_role("button",name="GROUP",exact=True).click()
             listing=self.page.get_by_label("Group display list")
             group=listing.locator(".group-display-row").filter(has_text=group_name)
@@ -893,8 +910,14 @@ class BrowserSmokeTests(unittest.TestCase):
             orbit=self.page.get_by_label("Group settings",exact=True)
             orbit.get_by_role("button",name="NADIR",exact=True).click()
             expect(status).to_have_attribute("data-links","1",timeout=30000)
-            self.assertGreater(int(status.get_attribute("data-max-altitude-m")),100000)
+            expect(status).to_have_attribute("data-placement","nadir")
+            expect(status).to_have_attribute("data-max-altitude-m","0")
+            expect(cone_status).to_have_attribute("data-vertices","0")
             self._capture_globe("contact-group-nadir")
+            orbit.get_by_role("button",name="ORBIT",exact=True).click()
+            expect(status).to_have_attribute("data-placement","orbit")
+            expect(status).not_to_have_attribute("data-max-altitude-m","0")
+            expect(cone_status).not_to_have_attribute("data-vertices","0")
             self.assertEqual(snapshot_requests,[],"Group renderer must use cached products only")
         finally:
             if group_id is not None:
