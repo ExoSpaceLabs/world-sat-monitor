@@ -282,6 +282,35 @@ CREATE TABLE IF NOT EXISTS ground_stations (
 """
 
 
+GROUND_STATION_CATALOGUE_SQL = r"""
+ALTER TABLE ground_stations
+    ADD COLUMN IF NOT EXISTS origin TEXT NOT NULL DEFAULT 'custom',
+    ADD COLUMN IF NOT EXISTS provider TEXT,
+    ADD COLUMN IF NOT EXISTS provider_station_id TEXT,
+    ADD COLUMN IF NOT EXISTS source_fetched_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS source_metadata JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+DO $catalogue$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='ground_stations'::regclass
+                   AND conname='ground_stations_catalogue_identity_check') THEN
+        ALTER TABLE ground_stations ADD CONSTRAINT ground_stations_catalogue_identity_check
+        CHECK (jsonb_typeof(source_metadata)='object' AND (
+            (origin='custom' AND provider IS NULL AND provider_station_id IS NULL
+             AND source_fetched_at IS NULL AND source_metadata='{}'::jsonb)
+            OR
+            (origin='provider' AND provider IS NOT NULL AND provider ~ '^[a-z][a-z0-9_-]{0,63}$'
+             AND provider_station_id IS NOT NULL AND char_length(btrim(provider_station_id)) BETWEEN 1 AND 256
+             AND source_fetched_at IS NOT NULL AND source_metadata <> '{}'::jsonb)
+        ));
+    END IF;
+END; $catalogue$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS ux_ground_stations_provider_identity
+    ON ground_stations(provider,provider_station_id) WHERE origin='provider';
+"""
+
+
 CONTACT_PRODUCTS_SQL = r"""
 CREATE TABLE IF NOT EXISTS contact_products (
     run_id UUID NOT NULL REFERENCES propagation_runs(id) ON DELETE CASCADE,
@@ -346,6 +375,7 @@ BEGIN
             CHECK (max_range_km > 0 AND max_range_km <= 9007199254740991);
     END IF;
 END; $migration$""")
+        connection.execute(GROUND_STATION_CATALOGUE_SQL)
         connection.execute(CONTACT_PRODUCTS_SQL)
         connection.commit()
         return migrated_legacy

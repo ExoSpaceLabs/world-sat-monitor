@@ -52,14 +52,33 @@ def create_ground_station(value: GroundStationInput):
     return record
 
 
+class GroundStationActivation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = Field(strict=True)
+
+
 @router.put("/{station_id}")
 def replace_ground_station(station_id: int, value: GroundStationInput):
     with connect() as connection:
         record = connection.execute(
             """UPDATE ground_stations SET name=%(name)s,latitude_deg=%(latitude_deg)s,
                longitude_deg=%(longitude_deg)s,altitude_m=%(altitude_m)s,min_elevation_deg=%(min_elevation_deg)s,
-               max_range_km=%(max_range_km)s,enabled=%(enabled)s,updated_at=NOW() WHERE id=%(id)s RETURNING *""",
+               max_range_km=%(max_range_km)s,enabled=%(enabled)s,updated_at=NOW() WHERE id=%(id)s AND origin=\'custom\' RETURNING *""",
             {**value.model_dump(), "id": station_id}).fetchone()
+        if record is None:
+            existing = connection.execute("SELECT origin FROM ground_stations WHERE id=%s", (station_id,)).fetchone()
+            if existing is not None:
+                raise HTTPException(409, "provider-managed station definitions are read-only; use activation or create a custom station")
+            raise HTTPException(404, "ground station not found")
+    return record
+
+
+@router.patch("/{station_id}/enabled")
+def set_ground_station_enabled(station_id: int, value: GroundStationActivation):
+    with connect() as connection:
+        record = connection.execute(
+            "UPDATE ground_stations SET enabled=%s,updated_at=NOW() WHERE id=%s RETURNING *",
+            (value.enabled, station_id)).fetchone()
     if record is None:
         raise HTTPException(404, "ground station not found")
     return record

@@ -33,6 +33,20 @@ class SchemaContractTests(unittest.TestCase):
         self.assertIn("REFERENCES satellites(id) ON DELETE CASCADE", SCHEMA)
         self.assertIn("ux_satellite_groups_source_key", SCHEMA)
 
+    def test_catalogue_schema_matches_additive_migration(self):
+        from app.migrations import GROUND_STATION_CATALOGUE_SQL
+        self.assertIn(GROUND_STATION_CATALOGUE_SQL.strip(), SCHEMA)
+        self.assertIn("ground_stations_catalogue_identity_check", SCHEMA)
+        self.assertIn("ux_ground_stations_provider_identity", SCHEMA)
+
+    def test_schema_initializers_do_not_split_postgresql_scripts(self):
+        for path in ("backend/tools/benchmark_constellation.py",
+                     "backend/tests/integration_provider_group_import.py"):
+            with self.subTest(path=path):
+                source = Path(path).read_text(encoding="utf-8")
+                self.assertNotIn('schema.split(";")', source)
+                self.assertIn("connection.execute(schema)", source)
+
     def test_propagation_references_generalized_element_sets(self):
         self.assertIn("source_element_set_id", SCHEMA)
         self.assertIn("element_set_id BIGINT", SCHEMA)

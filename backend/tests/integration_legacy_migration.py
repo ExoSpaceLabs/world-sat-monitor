@@ -91,6 +91,8 @@ assert migrate_legacy_schema() is False
 assert migrate_legacy_schema() is False
 with connect() as connection:
     station = connection.execute("SELECT * FROM ground_stations WHERE id=%s", (station_id,)).fetchone()
+    assert station["origin"] == "custom" and station["provider"] is None
+    assert station["source_fetched_at"] is None and station["source_metadata"] == {}
     assert station["name"] == "LEGACY-GS" and station["latitude_deg"] == 45
     assert station["min_elevation_deg"] == 7.5 and station["enabled"] is False
     assert station["max_range_km"] == 1000
