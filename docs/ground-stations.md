@@ -359,3 +359,27 @@ alone must not invalidate products or alter persisted station configuration.
 If the subpoint coincides with the station, the surface arc has zero length.
 Native visual verification is required; browser test checks mode switches,
 geometry altitude, volume suspension and preference restoration.
+
+## GS-CAT-01: ownership and provider contract
+
+PostgreSQL registry records now distinguish custom (default, including every
+existing station) from provider-managed records. A partial unique index on
+(provider, provider_station_id) protects identity. Provider records store source
+retrieval UTC, source URL/version, optional operator/network/status, normalized
+height datum and reported constraints in provenance JSON. Provider definitions
+cannot be replaced through user PUT; PATCH /{id}/enabled changes local activation
+only. DELETE removes the local record and dependent products, not a remote record.
+Custom CRUD remains compatible. Imported entries have no EDIT action.
+
+The internal CatalogueStation contract accepts unknown height, elevation and
+range for discovery. Registry insertion requires normalized WGS84 ellipsoid
+height; provider-specific conversion/approximation policies are deferred until
+the actual adapter is verified. Unknown elevation uses 0 degrees as a labelled
+geometric-only fallback; unknown range is null (no range constraint, NOT known
+RF capability). Provider store inserts disabled, deduplicates identity, accepts
+only strictly newer source retrieval times on refresh and preserves local enabled
+state. Geometry hashes already invalidate only changed physical definitions.
+No external provider is registered or public import endpoint exposed in GS-CAT-01.
+Sites remains custom-only, with its existing CRUD contract unchanged. Network
+membership, live provider acquisition, status reconciliation and bounded bulk
+import are subsequent increments of #65.

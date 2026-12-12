@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useRef,useState,type FormEvent} from "react";
-import type {GroundStation,GroundStationInput} from "../../domain/ground-station";
-import {deleteGroundStation,saveGroundStation} from "../../services/ground-stations-api";
+import {isProviderStation,type GroundStation,type GroundStationInput} from "../../domain/ground-station";
+import {deleteGroundStation,saveGroundStation,setGroundStationEnabled} from "../../services/ground-stations-api";
 
 type Draft={name:string;latitude_deg:string;longitude_deg:string;altitude_m:string;min_elevation_deg:string;max_range_km:string;unlimited:boolean;enabled:boolean};
 const emptyDraft=():Draft=>({name:"",latitude_deg:"",longitude_deg:"",altitude_m:"0",min_elevation_deg:"10",max_range_km:"1000",unlimited:true,enabled:true});
@@ -16,7 +16,7 @@ export function GroundStationPanel({stations,onElevationPreview,loaded,loadError
   const [confirmDelete,setConfirmDelete]=useState<number|null>(null);
   useEffect(()=>()=>onElevationPreview(null),[onElevationPreview]);
   const reset=()=>{onElevationPreview(null);setDraft(emptyDraft());setEditing(undefined);setError("");setConfirmDelete(null);};
-  const edit=(s:GroundStation)=>{onElevationPreview(null);setEditing(s.id);setDraft({name:s.name,latitude_deg:String(s.latitude_deg),longitude_deg:String(s.longitude_deg),altitude_m:String(s.altitude_m),min_elevation_deg:String(s.min_elevation_deg),max_range_km:String(s.max_range_km??1000),unlimited:s.max_range_km===null,enabled:s.enabled});setError("");setConfirmDelete(null);formRef.current?.scrollIntoView({block:"nearest"});};
+  const edit=(s:GroundStation)=>{if(isProviderStation(s))return;onElevationPreview(null);setEditing(s.id);setDraft({name:s.name,latitude_deg:String(s.latitude_deg),longitude_deg:String(s.longitude_deg),altitude_m:String(s.altitude_m),min_elevation_deg:String(s.min_elevation_deg),max_range_km:String(s.max_range_km??1000),unlimited:s.max_range_km===null,enabled:s.enabled});setError("");setConfirmDelete(null);formRef.current?.scrollIntoView({block:"nearest"});};
   const submit=async(e:FormEvent<HTMLFormElement>)=>{
     e.preventDefault();setBusy(true);setError("");
     try{
@@ -28,7 +28,7 @@ export function GroundStationPanel({stations,onElevationPreview,loaded,loadError
     setBusy(true);setError("");
     try{
       const data:GroundStationInput={name:station.name,latitude_deg:station.latitude_deg,longitude_deg:station.longitude_deg,altitude_m:station.altitude_m,min_elevation_deg:station.min_elevation_deg,max_range_km:station.max_range_km,enabled:!station.enabled};
-      const saved=await saveGroundStation(data,station.id);
+      const saved=isProviderStation(station)?await setGroundStationEnabled(station.id,!station.enabled):await saveGroundStation(data,station.id);
       onSaved(saved);
       // Do not let an already-open edit draft undo an operational toggle.
       if(editing===station.id)setDraft(current=>({...current,enabled:saved.enabled}));
@@ -63,9 +63,9 @@ export function GroundStationPanel({stations,onElevationPreview,loaded,loadError
       {loadError&&<div role="alert">{loadError} <button type="button" onClick={onRefresh}>RETRY</button></div>}
       {!loaded&&!loadError&&<p>Loading stations…</p>}
       {loaded&&!stations.length&&<p className="gs-note">No stations configured.</p>}
-      {stations.map(s=><div className="gs-entry" key={s.id}><div><strong>{s.name}</strong><small>{s.latitude_deg.toFixed(3)}°, {s.longitude_deg.toFixed(3)}° · {s.enabled?"ENABLED":"DISABLED"}</small><small>MIN ELEVATION {s.min_elevation_deg}° · RANGE {s.max_range_km===null?"UNLIMITED":`${s.max_range_km.toLocaleString()} km`}</small></div>
+      {stations.map(s=><div className="gs-entry" key={s.id}><div><strong>{s.name}</strong><small>{s.latitude_deg.toFixed(3)}°, {s.longitude_deg.toFixed(3)}° · {s.enabled?"ENABLED":"DISABLED"}</small><small>MIN ELEVATION {isProviderStation(s)&&s.source_metadata?.reported_min_elevation_deg==null?"NOT SPECIFIED (0° GEOMETRIC)":`${s.min_elevation_deg}°`} · RANGE {s.max_range_km===null?(isProviderStation(s)?"NOT SPECIFIED":"UNLIMITED"):`${s.max_range_km.toLocaleString()} km`}</small>{isProviderStation(s)&&<small>{s.provider?.toUpperCase()} · {s.provider_station_id} · READ-ONLY{ s.source_metadata?.network?` · ${s.source_metadata.network}`:""}</small>}</div>
         <button type="button" className={`gs-activation ${s.enabled?"is-enabled":""}`} disabled={busy} onClick={()=>void toggleStation(s)} aria-label={`${s.enabled?"Disable":"Enable"} ${s.name}`}>{s.enabled?"DISABLE":"ENABLE"}</button>
-        <button type="button" disabled={busy} onClick={()=>edit(s)} aria-label={`Edit ${s.name}`}>EDIT</button>
+        {!isProviderStation(s)&&<button type="button" disabled={busy} onClick={()=>edit(s)} aria-label={`Edit ${s.name}`}>EDIT</button>}
         {confirmDelete===s.id?<><button type="button" disabled={busy} onClick={()=>void remove(s.id)} aria-label={`Confirm delete ${s.name}`}>CONFIRM</button><button type="button" onClick={()=>setConfirmDelete(null)}>CANCEL</button></>:<button type="button" disabled={busy} onClick={()=>setConfirmDelete(s.id)} aria-label={`Delete ${s.name}`}>DELETE</button>}
       </div>)}
     </section>

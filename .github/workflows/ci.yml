@@ -143,6 +143,11 @@ jobs:
           PYTHONPATH: backend
           DATABASE_URL: postgresql://worldsat:worldsat@localhost:5432/worldsat
         run: python backend/tests/integration_contact_products.py
+      - name: Verify provider-owned ground station registry
+        env:
+          PYTHONPATH: backend
+          DATABASE_URL: postgresql://worldsat:worldsat@localhost:5432/worldsat
+        run: python backend/tests/integration_ground_station_catalogue.py
 
   production-images:
     name: Build production images once
