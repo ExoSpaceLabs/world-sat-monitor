@@ -2,12 +2,13 @@
 
 Provider adapters return validated source definitions, never user-editable
 GroundStationInput objects. Missing measurements stay unknown until a specific
-adapter can establish their meaning. No network adapter is registered yet.
+adapter can establish their meaning. Explicitly labelled approximations are
+permitted for geometric-only calculations.
 """
 from __future__ import annotations
 
 import json
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, HttpUrl, JsonValue, field_validator
 
@@ -22,9 +23,10 @@ class CatalogueStation(BaseModel):
     name: str = Field(min_length=1, max_length=128)
     latitude_deg: float = Field(ge=-90, le=90, strict=True)
     longitude_deg: float = Field(ge=-180, le=180, strict=True)
-    # This field is normalized WGS84 ellipsoid height, NOT unqualified source altitude.
-    # An adapter may preserve an unconverted source altitude/datum in metadata.
+    # Effective geometric height. An approximation must be explicitly labelled;
+    # never promote an unqualified source altitude to a verified datum.
     altitude_m: float | None = Field(default=None, ge=-1000, le=100000, strict=True)
+    altitude_policy: Literal['normalized_wgs84', 'reported_height_approximation'] = 'normalized_wgs84'
     min_elevation_deg: float | None = Field(default=None, ge=0, le=90, strict=True)
     max_range_km: int | None = Field(default=None, gt=0, le=9007199254740991, strict=True)
     fetched_at: AwareDatetime
@@ -70,7 +72,8 @@ class CatalogueStation(BaseModel):
         return {
             "source_url": str(self.source_url), "source_version": self.source_version,
             "operator": self.operator, "network": self.network, "operational_status": self.operational_status,
-            "altitude_datum": "WGS84_ELLIPSOID" if self.altitude_m is not None else None,
+            "altitude_datum": ("WGS84_ELLIPSOID" if self.altitude_policy == "normalized_wgs84" else "UNKNOWN") if self.altitude_m is not None else None,
+            "altitude_policy": self.altitude_policy if self.altitude_m is not None else "unavailable",
             "reported_min_elevation_deg": self.min_elevation_deg,
             "reported_max_range_km": self.max_range_km,
             "elevation_policy": "reported" if self.min_elevation_deg is not None else "geometric_horizon",
@@ -83,6 +86,7 @@ class CataloguePage(BaseModel):
     model_config = ConfigDict(extra="forbid")
     stations: list[CatalogueStation] = Field(max_length=MAX_CATALOGUE_PAGE)
     next_cursor: str | None = Field(default=None, max_length=2048)
+    rejected_count: int = Field(default=0, ge=0)
 
 
 class GroundStationCatalogue(Protocol):
