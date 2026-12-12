@@ -38,10 +38,7 @@ qualification.
 - Require reported shadow shader READY and a positive triangle count, **plus**
   a nontrivial change in final rendered pixels. Status telemetry alone is
   insufficient evidence.
-- Tests are sequential in one isolated Compose database. Each test uses an
-  independent browser context and resets the persisted application settings
-  through the backend before opening the page. Object CRUD tests clean up
-  their own records.
+- CI distributes all scenarios across three balanced shards, each on a separate runner with a disposable Compose database. Tests within each shard are sequential, with independent browser contexts and backend settings reset. The shard manifest is checked against unittest discovery to reject omitted, duplicate or renamed scenarios. Object CRUD tests clean up their own records.
 
 The first comparison thresholds are preliminary and must be calibrated
 against observed test artifacts. They are not a pixel-perfect golden image.
@@ -66,9 +63,7 @@ CI provisions a clean stack and sets `CELESTRAK_ENABLED=false` and
 `SPACETRACK_ENABLED=false`. Local runs must explicitly disable live providers
 if the environment isn't already configured for fixtures.
 
-The browser suite saves a screenshot and Playwright trace for each case under
-`ui-artifacts/`; CI uploads that directory even if tests fail. For
-investigation, use the trace viewer:
+The browser suite saves explicit comparison screenshots, final screenshots and lightweight DOM/action traces under `ui-artifacts/`; CI uploads a separate artifact per shard even on failure. `WORLDSAT_UI_TRACE=full` enables frame screenshots and source capture for deeper investigation; `off` disables tracing without disabling pixel assertions. For investigation, use the trace viewer:
 `python -m playwright show-trace ui-artifacts/<test>-trace.zip`.
 
 ## Run the same browser suite against public ChatGPT Sites
@@ -165,3 +160,9 @@ success on `main`, blocking the current CI-gated publisher.
 
 Only reviewed production code changes should update accepted screenshot
 baselines. Never have CI regenerate expected screenshots automatically.
+
+## CI optimization (phase 1, #39)
+
+The baseline CI #538 ran 16 scenarios sequentially in 839.083 seconds and uploaded ~189 MB of browser artifacts. Three long scenarios (station manager, volume settings and live contact controls) dominated the run. The new CI builds frontend/backend images once, packages them as a same-run artifact, and starts the Compose integration and three isolated browser shards in parallel after loading those exact images. No images are published; production Compose definitions and release gate are unchanged. The stable Chromium UI + visual rendering check is an aggregate gate that fails unless every shard succeeds. All 16 original scenarios remain required. Every shard validates the complete manifest before running and emits monotonic scenario timings to logs/artifacts and job summaries. No shared writable database across runners.
+
+Default lightweight traces preserve action/DOM snapshots and explicit visual evidence without recording continuous screenshot filmstrips or source files. Context-level raster routes and page observers apply to every newly opened page, including equinox midnight. Explicit WebGL context loss fails the case. Full trace remains opt-in locally. First objective is <5 minutes for the slowest browser shard (execution only); measure build/artifact transfer, runner queue, shard wall time and overall CI separately. More concurrent runners may increase aggregate compute consumption; assess actual timing and artifact overhead before further splitting. No case is silently moved to nightly. Golden baselines and stronger orbit/contact pixel qualification are separate follow-up work; #39 remains open.
