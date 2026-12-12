@@ -3,7 +3,7 @@ import {useEffect,useMemo,useRef,useState} from "react";
 import type {CustomLayerInterface,CustomRenderMethodInput,Map as MapLibreMap} from "maplibre-gl";
 import type {MapSession} from "../../domain/types";
 import type {ContactLine} from "../../domain/contact";
-import {buildContactGeometry} from "../../domain/contact-geometry";
+import {buildContactGeometry,type ContactPlacement} from "../../domain/contact-geometry";
 import {usesStreetContrast} from "../../maps/theme";
 import {EARTH_RADIUS_KM} from "../../domain/satellite";
 import {CONTACT_VERTEX_BODY,CONTACT_FRAGMENT_SOURCE} from "./contact-shaders";
@@ -31,7 +31,7 @@ ${CONTACT_VERTEX_BODY}`);
     gl.attachShader(p,v);gl.attachShader(p,f);gl.linkProgram(p);
     if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p)??"Contact program link failed");
     const uniforms=new Map<string,WebGLUniformLocation|null>();
-    for(const n of ["u_projection_matrix","u_projection_fallback_matrix","u_projection_tile_mercator_coords","u_projection_clipping_plane","u_projection_transition","u_camera","u_globe","u_street","u_contact_globe_matrix","u_earth_radius_m"])uniforms.set(n,gl.getUniformLocation(p,n));
+    for(const n of ["u_projection_matrix","u_projection_fallback_matrix","u_projection_tile_mercator_coords","u_projection_clipping_plane","u_projection_transition","u_camera","u_globe","u_street","u_contact_globe_matrix","u_earth_radius_m","u_surface"])uniforms.set(n,gl.getUniformLocation(p,n));
     return {p,vertex:gl.getAttribLocation(p,"a_vertex"),mock:gl.getAttribLocation(p,"a_mock"),u:(name:string)=>uniforms.get(name)??null};
   }catch(e){if(p)gl.deleteProgram(p);throw e;}finally{gl.deleteShader(v);if(f)gl.deleteShader(f);}
 }
@@ -87,7 +87,9 @@ class ContactLayer implements CustomLayerInterface{
       // Globe contacts use explicit camera-ray Earth occlusion. Do not compare
       // their orbital depth against the map terrain depth range. Flat projection
       // retains the existing shared depth behavior; previous state is restored.
-      if(globe)gl.disable(gl.DEPTH_TEST);
+      const surface=this.geometry.placement==="nadir";
+      gl.uniform1f(s.u("u_surface"),surface?1:0);
+      if(globe||surface)gl.disable(gl.DEPTH_TEST);
       gl.depthMask(false);gl.disable(gl.STENCIL_TEST);gl.disable(gl.CULL_FACE);
       gl.enable(gl.BLEND);gl.blendEquation(gl.FUNC_ADD);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
       gl.bindBuffer(gl.ARRAY_BUFFER,globe?this.globe:this.flat);
@@ -110,10 +112,10 @@ class ContactLayer implements CustomLayerInterface{
     this.programs.clear();this.vao=null;this.globe=null;this.flat=null;this.map=null;
   }
 }
-export function GroundStationContactLayer({mapSession,lines,active}:{mapSession:MapSession|null;lines:ContactLine[];active:boolean}){
+export function GroundStationContactLayer({mapSession,lines,active,placement}:{mapSession:MapSession|null;lines:ContactLine[];active:boolean;placement:ContactPlacement}){
   const [status,setStatus]=useState<Report>(EMPTY);
   const ref=useRef<ContactLayer|null>(null);
-  const geometry=useMemo(()=>active&&mapSession?buildContactGeometry(lines,mapSession.maplibre.EXTENT):null,[active,mapSession,lines]);
+  const geometry=useMemo(()=>active&&mapSession?buildContactGeometry(lines,mapSession.maplibre.EXTENT,placement):null,[active,mapSession,lines,placement]);
   const maxAltitude=useMemo(()=>geometry?.globe.reduce((maximum,value,index)=>index%4===2?Math.max(maximum,value):maximum,0)??0,[geometry]);
   const geometryRef=useRef(geometry);
   useEffect(()=>{geometryRef.current=geometry;if(geometry)ref.current?.update(geometry);},[geometry]);
@@ -127,5 +129,5 @@ export function GroundStationContactLayer({mapSession,lines,active}:{mapSession:
     catch(e){const error=e instanceof Error?e.message:String(e);queueMicrotask(()=>{if(live)setStatus({ready:false,vertices:0,error});});}
     return()=>{live=false;if(ref.current===layer){if(map.getLayer(ID))map.removeLayer(ID);ref.current=null;}};
   },[active,mapSession]);
-  return <span hidden={!active||!status.error} className="gs-cone-status" role={active&&status.error?"alert":undefined} data-layer="ground-station-contacts" data-ready={active&&status.ready?"true":"false"} data-vertices={active&&lines.length?status.vertices:0} data-links={active?lines.length:0} data-max-altitude-m={active?Math.round(maxAltitude):0}>{active&&status.error?"Contact rendering failed: "+status.error:null}</span>;
+  return <span hidden={!active||!status.error} className="gs-cone-status" role={active&&status.error?"alert":undefined} data-layer="ground-station-contacts" data-placement={placement} data-ready={active&&status.ready?"true":"false"} data-vertices={active&&lines.length?status.vertices:0} data-links={active?lines.length:0} data-max-altitude-m={active?Math.round(maxAltitude):0}>{active&&status.error?"Contact rendering failed: "+status.error:null}</span>;
 }

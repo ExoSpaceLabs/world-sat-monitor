@@ -24,7 +24,7 @@ test("only matching backend-approved contacts can become render geometry",()=>{
   assert.deepEqual(selectContactLines(snapshot,[station],{...frame,at:"2026-12-11T12:00:01Z"}),[]);
   assert.deepEqual(selectContactLines({...snapshot,contacts:[{...snapshot.contacts[0],visible:false}]},[station],frame),[]);
 });
-test("contact line uses true altitude rather than cone extent or nadir placement",()=>{
+test("orbit contact line uses true altitude rather than cone extent",()=>{
   const line=selectContactLines(snapshot,[station],frame)[0];
   const geometry=buildContactGeometry([line],8192);
   assert.equal(geometry.globe.length,8);
@@ -95,4 +95,35 @@ test("global admission keeps orbital display scope independent and batches every
   assert.ok(batches.every(b=>b.runs.length<=512&&b.runs.length*b.station_ids.length<=1024));
   assert.deepEqual(batches.flatMap(b=>b.runs.map(r=>r.satellite_id)),admittedIds);
   assert.equal(admittedContactFrame(largeFrame,null),null);
+});
+
+
+import {contactPlacement} from "../app/domain/contact-geometry.ts";
+test("contact placement follows the active single/group mode independently",()=>{
+  assert.equal(contactPlacement("satellite","ground","orbit"),"nadir");
+  assert.equal(contactPlacement("satellite","orbit","nadir"),"orbit");
+  assert.equal(contactPlacement("group","ground","orbit"),"orbit");
+  assert.equal(contactPlacement("group","orbit","nadir"),"nadir");
+});
+test("nadir contact is a zero-altitude great-circle arc ending at the actual subpoint",()=>{
+  const line=selectContactLines(snapshot,[station],frame)[0];
+  const r=42157,lon=70*Math.PI/180,lat=20*Math.PI/180;
+  const target=[r*Math.cos(lat)*Math.cos(lon),r*Math.cos(lat)*Math.sin(lon),r*Math.sin(lat)];
+  const nadir=buildContactGeometry([{...line,target}],8192,"nadir");
+  assert.equal(nadir.placement,"nadir");
+  assert.ok(nadir.globe.length>8);
+  assert.ok([...nadir.globe,...nadir.flat].every(Number.isFinite));
+  for(const vertices of [nadir.globe,nadir.flat]){
+    for(let i=2;i<vertices.length;i+=4)assert.equal(vertices[i],0);
+  }
+  assert.ok(Math.abs(nadir.globe.at(-4)/8192-(70/360+.5))<1e-6);
+  assert.ok(Math.abs(nadir.globe.at(-3)/8192-(1-Math.asinh(Math.tan(lat))/Math.PI)/2)<1e-6);
+  const orbit=buildContactGeometry([{...line,target}],8192,"orbit");
+  assert.equal(orbit.globe.length,8);
+  assert.ok(orbit.globe[6]>35000000);
+  const seam=buildContactGeometry([{...line,station:{lat:0,lon:179},target:[-r,-1000,0]}],8192,"nadir");
+  for(let i=0;i<seam.flat.length;i+=8){
+    for(const j of [i,i+1,i+4,i+5])assert.ok(seam.flat[j]>=-.001&&seam.flat[j]<=8192.001);
+    assert.ok(Math.abs(seam.flat[i]-seam.flat[i+4])<=4096.001);
+  }
 });
