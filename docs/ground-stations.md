@@ -323,3 +323,21 @@ next admission refresh (or scope changes); backend claim/read checks use the
 current allocation immediately. This is a fixed initial capacity policy, not
 a user-editable priority list. Manual priority configuration and parallel
 prediction remain future improvements.
+
+#### Native acceptance finding: distant contact endpoint clipping
+
+Native test on b6ef85b showed NSS-9/NSS-11 distant contact lines shortening
+from their satellite endpoint as the camera rotates behind the station. The
+nearer ORION 3 line remained attached. This is consistent with the finite
+terrain-depth projection clipping orbital geometry, while DOM/canvas satellite
+markers use the camera's x/y/w without that depth rejection. Globe contacts now
+use the same camera MVP as orbital markers, bypass terrain near/far z clipping,
+and explicitly discard camera-to-fragment intersections with the unit Earth
+sphere. Flat map rendering retains the existing projection/depth behavior.
+Contact qualification, ECEF geometry, backend cache and capacity are unchanged.
+The real production GLSL is tested with a synthetic perspective WebGL2 fixture
+whose far plane is in front of the GEO endpoint: visible endpoint, clipped
+limb, front-facing anchor, and intentional depth/occlusion negative controls.
+This isolates shader correctness; repeat the actual map rotation on a native
+browser before merge. Globe contact lines no longer use shared terrain depth,
+so Earth masking is analytic rather than map depth-buffer based.

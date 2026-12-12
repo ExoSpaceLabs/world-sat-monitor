@@ -901,3 +901,117 @@ class BrowserSmokeTests(unittest.TestCase):
                 self.context.request.delete(BASE_URL+f"/api/v1/groups/{group_id}")
             for station in stations:
                 self.context.request.delete(BASE_URL+"/api/v1/ground-stations/"+str(station["id"]))
+
+
+    def test_ui_018_contact_geo_far_endpoint_and_earth_occlusion_pixels(self):
+        """Real production shader, synthetic perspective and an orbital far plane.
+
+        A zenith GEO contact is physically valid while its station is behind
+        the camera-visible limb. The visible portion must reach the satellite
+        even when its depth exceeds the terrain camera far plane. This test
+        isolates the shader; the existing live-app test covers integration.
+        """
+        source=(Path(__file__).resolve().parents[1]/
+            "frontend/app/components/ground-stations/contact-shaders.ts").read_text()
+        vertex=re.search(r"CONTACT_VERTEX_BODY=`([\s\S]*?)`;",source).group(1)
+        fragment=re.search(r"CONTACT_FRAGMENT_SOURCE=`([\s\S]*?)`;",source).group(1)
+        self.page.set_content('<canvas id="geo-test" width="512" height="256"></canvas>')
+        result=self.page.evaluate("""({vertex,fragment})=>{
+          const canvas=document.getElementById("geo-test");
+          const gl=canvas.getContext("webgl2",{antialias:false,preserveDrawingBuffer:true});
+          if(!gl)throw Error("Missing WebGL2 for GEO shader regression");
+          const prefix=`#version 300 es
+precision highp float;
+#define GLOBE
+vec3 projectToSphere(vec2 p){
+  float lon=(p.x*2.0-1.0)*3.141592653589793;
+  float lat=atan(sinh((1.0-p.y*2.0)*3.141592653589793));
+  return vec3(sin(lon)*cos(lat),sin(lat),cos(lon)*cos(lat));
+}
+vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
+`;
+          const compile=(type,source)=>{
+            const shader=gl.createShader(type);
+            gl.shaderSource(shader,source);gl.compileShader(shader);
+            if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader));
+            return shader;
+          };
+          const width=canvas.width,height=canvas.height;
+          const radius=6371000,altitude=35786000,orbitalRadius=1+altitude/radius;
+          const cameraDistance=10,near=.1,far=11,scale=1.5;
+          const zScale=(far+near)/(far-near),zOffset=2*far*near/(far-near);
+          // Camera at (0,0,10), looking toward the origin. The far plane is
+          // behind the Earth but in front of the distant satellite.
+          const matrix=new Float32Array([
+            scale,0,0,0, 0,scale,0,0, 0,0,-zScale,-1,
+            0,0,zScale*cameraDistance-zOffset,cameraDistance
+          ]);
+          const point=(lon,r)=>{
+            const angle=lon*Math.PI/180;
+            return [r*Math.sin(angle),0,r*Math.cos(angle)];
+          };
+          const screenX=p=>(.5+.5*scale*p[0]/(cameraDistance-p[2]))*width;
+          const limbX=(.5+.5*scale/Math.sqrt(cameraDistance**2-1))*width;
+          const vao=gl.createVertexArray();gl.bindVertexArray(vao);
+          const buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
+          function draw(lon,vs,fs){
+            const v=compile(gl.VERTEX_SHADER,prefix+vs),f=compile(gl.FRAGMENT_SHADER,fs);
+            const program=gl.createProgram();gl.attachShader(program,v);gl.attachShader(program,f);gl.linkProgram(program);
+            if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+            gl.useProgram(program);
+            const u=n=>gl.getUniformLocation(program,n);
+            gl.uniformMatrix4fv(u("u_contact_globe_matrix"),false,matrix);
+            gl.uniform1f(u("u_earth_radius_m"),radius);
+            gl.uniform1f(u("u_globe"),1);gl.uniform1f(u("u_street"),0);
+            gl.uniform3f(u("u_camera"),0,0,cameraDistance);
+            const x=(lon/180+1)/2;
+            gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([x,.5,0,0,x,.5,altitude,0]),gl.STATIC_DRAW);
+            const pos=gl.getAttribLocation(program,"a_vertex"),mock=gl.getAttribLocation(program,"a_mock");
+            gl.enableVertexAttribArray(pos);gl.vertexAttribPointer(pos,3,gl.FLOAT,false,16,0);
+            gl.enableVertexAttribArray(mock);gl.vertexAttribPointer(mock,1,gl.FLOAT,false,16,12);
+            gl.viewport(0,0,width,height);gl.disable(gl.DEPTH_TEST);
+            gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.drawArrays(gl.LINES,0,2);
+            const pixels=new Uint8Array(width*height*4);
+            gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+            if(gl.getError()!==gl.NO_ERROR)throw Error("GEO shader GPU error");
+            const lit=[];
+            for(let x=0;x<width;x++){
+              for(let y=height/2-2;y<=height/2+2;y++){
+                const i=4*(y*width+x);
+                if(pixels[i+1]>100&&pixels[i+3]>100){lit.push(x);break;}
+              }
+            }
+            gl.disableVertexAttribArray(pos);gl.disableVertexAttribArray(mock);
+            gl.deleteProgram(program);gl.deleteShader(v);gl.deleteShader(f);
+            const start=screenX(point(lon,1)),end=screenX(point(lon,orbitalRadius));
+            return {start,end,limbX,lit,endpointDepth:cameraDistance-point(lon,orbitalRadius)[2]};
+          }
+          const hidden=draw(150,vertex,fragment);
+          // Negative controls prove the assertions are sensitive to both faults.
+          const oldDepth=draw(150,vertex.replace("gl_Position.z = 0.0;",""),fragment);
+          const noOcclusion=draw(150,vertex,fragment.replace("discard;","{}"));
+          const front=draw(30,vertex,fragment);
+          draw(150,vertex,fragment);
+          return {hidden,oldDepth,noOcclusion,front,far};
+        }""",{"vertex":vertex,"fragment":fragment})
+        hidden=result["hidden"]
+        self.assertGreater(hidden["endpointDepth"],result["far"])
+        self.assertTrue(hidden["lit"],"Visible GEO portion vanished")
+        self.assertGreaterEqual(max(hidden["lit"]),hidden["end"]-3,
+                                "GEO line must reach its visible satellite endpoint")
+        self.assertGreaterEqual(min(hidden["lit"]),hidden["limbX"]-2,
+                                "Line leaked through Earth instead of clipping at the limb")
+        self.assertLessEqual(min(hidden["lit"]),hidden["limbX"]+3,
+                             "Visible line started too far outside the limb")
+        old=result["oldDepth"]
+        self.assertFalse(any(x>=old["end"]-3 for x in old["lit"]),
+                         "Far-depth negative control did not reproduce endpoint loss")
+        leak=result["noOcclusion"]
+        self.assertTrue(any(x<leak["limbX"]-3 for x in leak["lit"]),
+                        "Occlusion negative control did not expose hidden pixels")
+        front=result["front"]
+        self.assertTrue(front["lit"])
+        self.assertLessEqual(min(front["lit"]),front["start"]+3,
+                             "Near-facing station anchor disappeared")
+        self.assertGreaterEqual(max(front["lit"]),front["end"]-3)

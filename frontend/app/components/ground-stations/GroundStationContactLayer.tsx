@@ -6,6 +6,7 @@ import type {ContactLine} from "../../domain/contact";
 import {buildContactGeometry} from "../../domain/contact-geometry";
 import {usesStreetContrast} from "../../maps/theme";
 import {EARTH_RADIUS_KM} from "../../domain/satellite";
+import {CONTACT_VERTEX_BODY,CONTACT_FRAGMENT_SOURCE} from "./contact-shaders";
 
 const ID="ground-station-contact-lines";
 type Geometry=ReturnType<typeof buildContactGeometry>;
@@ -22,44 +23,15 @@ function makeProgram(gl:WebGL2RenderingContext,data:CustomRenderMethodInput["sha
   const v=shader(gl,gl.VERTEX_SHADER,`#version 300 es
 ${data.vertexShaderPrelude}
 ${data.define}
-in vec3 a_vertex;
-in float a_mock;
-out highp vec3 v_world;
-out float v_mock;
-void main(){
-#ifdef GLOBE
-  v_world=projectToSphere(a_vertex.xy)*(1.0+a_vertex.z/${(EARTH_RADIUS_KM*1000).toFixed(1)});
-#else
-  v_world=vec3(0.0);
-#endif
-  v_mock=a_mock;
-  gl_Position=projectTileFor3D(a_vertex.xy,a_vertex.z);
-}`);
+${CONTACT_VERTEX_BODY}`);
   let f:WebGLShader|null=null,p:WebGLProgram|null=null;
   try{
-    f=shader(gl,gl.FRAGMENT_SHADER,`#version 300 es
-precision highp float;
-in highp vec3 v_world;
-in float v_mock;
-uniform vec3 u_camera;
-uniform float u_globe;
-uniform float u_street;
-out vec4 fragColor;
-void main(){
-  vec3 color=v_mock>0.5?vec3(0.98,0.70,0.26):vec3(0.32,0.86,0.57);
-  if(u_street>0.5){
-    vec3 ray=v_world-u_camera;
-    float a=dot(ray,ray), b=2.0*dot(u_camera,ray), c=dot(u_camera,u_camera)-1.0;
-    float d=b*b-4.0*a*c;
-    if(u_globe<0.5||(a>0.0&&d>=0.0&&(b<0.0||c<0.0)))color=vec3(0.025,0.035,0.039);
-  }
-  fragColor=vec4(color,0.95);
-}`);
+    f=shader(gl,gl.FRAGMENT_SHADER,CONTACT_FRAGMENT_SOURCE);
     p=gl.createProgram();if(!p)throw Error("Cannot allocate contact program");
     gl.attachShader(p,v);gl.attachShader(p,f);gl.linkProgram(p);
     if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p)??"Contact program link failed");
     const uniforms=new Map<string,WebGLUniformLocation|null>();
-    for(const n of ["u_projection_matrix","u_projection_fallback_matrix","u_projection_tile_mercator_coords","u_projection_clipping_plane","u_projection_transition","u_camera","u_globe","u_street"])uniforms.set(n,gl.getUniformLocation(p,n));
+    for(const n of ["u_projection_matrix","u_projection_fallback_matrix","u_projection_tile_mercator_coords","u_projection_clipping_plane","u_projection_transition","u_camera","u_globe","u_street","u_contact_globe_matrix","u_earth_radius_m"])uniforms.set(n,gl.getUniformLocation(p,n));
     return {p,vertex:gl.getAttribLocation(p,"a_vertex"),mock:gl.getAttribLocation(p,"a_mock"),u:(name:string)=>uniforms.get(name)??null};
   }catch(e){if(p)gl.deleteProgram(p);throw e;}finally{gl.deleteShader(v);if(f)gl.deleteShader(f);}
 }
@@ -106,9 +78,16 @@ class ContactLayer implements CustomLayerInterface{
       gl.uniform4f(s.u("u_projection_tile_mercator_coords"),...p.tileMercatorCoords);
       gl.uniform4f(s.u("u_projection_clipping_plane"),...p.clippingPlane);
       gl.uniform1f(s.u("u_projection_transition"),p.projectionTransition);
-      const camera=this.map._camera.transform.cameraPosition;
+      const transform=this.map._camera.transform;
+      const camera=transform.cameraPosition;
+      gl.uniformMatrix4fv(s.u("u_contact_globe_matrix"),false,transform.modelViewProjectionMatrix);
+      gl.uniform1f(s.u("u_earth_radius_m"),EARTH_RADIUS_KM*1000);
       gl.uniform3f(s.u("u_camera"),camera[0],camera[1],camera[2]);
       gl.uniform1f(s.u("u_globe"),globe?1:0);gl.uniform1f(s.u("u_street"),usesStreetContrast(this.map)?1:0);
+      // Globe contacts use explicit camera-ray Earth occlusion. Do not compare
+      // their orbital depth against the map terrain depth range. Flat projection
+      // retains the existing shared depth behavior; previous state is restored.
+      if(globe)gl.disable(gl.DEPTH_TEST);
       gl.depthMask(false);gl.disable(gl.STENCIL_TEST);gl.disable(gl.CULL_FACE);
       gl.enable(gl.BLEND);gl.blendEquation(gl.FUNC_ADD);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
       gl.bindBuffer(gl.ARRAY_BUFFER,globe?this.globe:this.flat);
