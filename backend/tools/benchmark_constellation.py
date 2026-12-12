@@ -32,9 +32,9 @@ DEFAULT_TRACK_P95_TARGET_MS = 200.0
 def initialize_schema() -> None:
     schema = (REPO_ROOT / "database/init/001_schema.sql").read_text(encoding="utf-8")
     with connect() as connection:
-        for statement in schema.split(";"):
-            if statement.strip():
-                connection.execute(statement)
+        # PostgreSQL parses the entire parameterless script, including
+        # semicolons inside dollar-quoted procedural blocks.
+        connection.execute(schema)
         connection.commit()
 
 
