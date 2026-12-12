@@ -18,13 +18,26 @@ from .ground_station_visibility import StationGeometry
 
 # Different from the schema-migration lock. Only contact workers acquire this.
 CONTACT_WORKER_LOCK = 781024620014
-REQUESTED_SATELLITES = """
-    SELECT id FROM satellites WHERE active
-    UNION
-    SELECT gm.satellite_id FROM satellite_group_members gm
-    JOIN satellite_groups g ON g.id=gm.group_id
-    WHERE g.display_requested_until > NOW()
+MAX_CONTACT_SATELLITES = 1000
+# Global admission, not a per-request limit. Individually monitored objects
+# have priority over display-leased group members; stable IDs break ties.
+REQUESTED_SATELLITES = f"""
+    SELECT s.id
+    FROM satellites s
+    JOIN (
+        SELECT id FROM satellites WHERE active
+        UNION
+        SELECT gm.satellite_id FROM satellite_group_members gm
+        JOIN satellite_groups g ON g.id=gm.group_id
+        WHERE g.display_requested_until > NOW()
+    ) requested ON requested.id=s.id
+    ORDER BY s.active DESC,s.id
+    LIMIT {MAX_CONTACT_SATELLITES}
 """
+
+
+def admitted_satellite_ids(connection) -> list[int]:
+    return [row["id"] for row in connection.execute(REQUESTED_SATELLITES).fetchall()]
 
 
 @dataclass(frozen=True)

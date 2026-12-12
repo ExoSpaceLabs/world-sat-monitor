@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, AwareDatetime, field_validator, model_validator
 
 from .config import settings
+from .contact_store import MAX_CONTACT_SATELLITES
 from .db import connect
 from .ground_station_visibility import StationGeometry, evaluate_visibility, station_ecef
 from .orbit import interpolate_ecef
@@ -53,7 +54,7 @@ def contact_capabilities():
             "max_satellites": MAX_SATELLITES, "max_pairs": MAX_PAIRS,
             "max_time_offset_days": MAX_TIME_OFFSET.days,
             "model": "wgs84-geometric", "rf_verified": False,
-            "precomputed_products": True}
+            "precomputed_products": True, "max_monitored_satellites": MAX_CONTACT_SATELLITES}
 
 
 def load_contact_states(connection, satellite_ids: list[int], at: datetime):

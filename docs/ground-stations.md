@@ -292,3 +292,21 @@ Kernel timing separately measures eight station pairs against one synthetic
 backlog estimates. This is not a full 5,000-satellite worker completion or real
 orbit accuracy benchmark. Report the observed results before deciding further
 optimization or operational scope limits.
+
+#### Contact capacity policy (user decision)
+
+Maximum 1,000 distinct monitored satellites for the entire live contact predictor,
+not per station, group or request. Orbital monitoring and rendering limits are
+unchanged. Individually active satellites take priority over display-leased group
+members; stable ascending database ID within each tier. Released slots admit
+waiting objects. The same SQL admission is applied to claims, cancellation
+checks, obsolete-product retention, and cached product reads. Non-admitted
+satellites are explicitly outside allocation, not geometric no-contact results.
+GET /contacts/admission returns the current admitted IDs and limit. Existing
+ready products outside allocation are not returned by the live product endpoint;
+normal retention applies. The explicit diagnostic snapshot endpoint remains a
+separate bounded tool, not a live prediction path. Per-request bounds remain
+512 satellites and 4,096 pairs; the client may batch reads for the admitted scope.
+The benchmark keeps 5,000 orbital objects but only seeds 8,000 admitted contact
+products and tests the exclusion and slot-release boundary. This bounds satellite
+count, not total station count, runtime or refresh throughput.

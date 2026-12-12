@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from .config import settings
 from .contact_intervals import ALGORITHM_VERSION, station_geometry_key
-from .contact_store import geometry_from_row
+from .contact_store import geometry_from_row, admitted_satellite_ids, MAX_CONTACT_SATELLITES
 from .db import connect
 from .ground_station_contacts_api import Id, MAX_STATIONS, MAX_SATELLITES, MAX_PAIRS
 from .provider_resilience import source_freshness
@@ -73,12 +73,18 @@ def read_products(connection, value: ProductSelection, now: datetime):
         "stations": enabled, "runs": [], "products": [],
         "missing_station_ids": sorted(set(value.station_ids)-{s["id"] for s in stations}),
         "disabled_station_ids": [s["id"] for s in stations if not s["enabled"]],
-        "unavailable_run_ids": [],
+        "unavailable_run_ids": [], "excluded_satellite_ids": [],
     }
     if not enabled:
         return result
-    run_ids = [r.run_id for r in value.runs]
-    satellite_ids = [r.satellite_id for r in value.runs]
+    admitted = set(admitted_satellite_ids(connection))
+    selected = [r for r in value.runs if r.satellite_id in admitted]
+    result["excluded_satellite_ids"] = [r.satellite_id for r in value.runs if r.satellite_id not in admitted]
+    run_ids = [r.run_id for r in selected]
+    satellite_ids = [r.satellite_id for r in selected]
+    if not selected:
+        result["unavailable_run_ids"] = [str(r.run_id) for r in value.runs]
+        return result
     runs = connection.execute("""
         WITH selected AS (
           SELECT * FROM unnest(%s::uuid[],%s::bigint[]) AS q(run_id,satellite_id)
@@ -94,7 +100,7 @@ def read_products(connection, value: ProductSelection, now: datetime):
     """, (run_ids,satellite_ids)).fetchall()
     result["runs"] = [run_provenance(r,now) for r in runs]
     valid_runs = {r["run_id"]:r for r in runs}
-    result["unavailable_run_ids"] = [str(r) for r in run_ids if r not in valid_runs]
+    result["unavailable_run_ids"] = [str(r.run_id) for r in value.runs if r.run_id not in valid_runs or r.satellite_id not in admitted]
     if not runs:
         return result
     params = ([s["id"] for s in enabled], [s["geometry_key"] for s in enabled],
@@ -130,3 +136,12 @@ def contact_products(value: ProductSelection):
     with connect() as connection:
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         return read_products(connection,value,datetime.now(timezone.utc))
+
+
+@router.get("/admission")
+def contact_admission():
+    """Lightweight live allocation; independent of display time and products."""
+    with connect() as connection:
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        ids=admitted_satellite_ids(connection)
+    return {"max_monitored_satellites":MAX_CONTACT_SATELLITES,"satellite_ids":ids}

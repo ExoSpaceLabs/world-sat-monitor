@@ -396,6 +396,8 @@ async function handle(ctx: Context): Promise<Response> {
   // Explicit capability boundary: Sites has no qualified contact adapter yet.
   if (a === "contacts" && id === "capabilities" && method === "GET")
     return response({available:false,reason:"Contact visibility is not yet available in the Sites runtime"});
+  if (a === "contacts" && id === "admission" && method === "GET")
+    return error(501,"Contact prediction is unavailable in the Sites runtime");
   if (a === "contacts" && (id === "current" || id === "products") && method === "POST")
     return error(501,"Contact visibility is not yet available in the Sites runtime");
 
