@@ -393,6 +393,14 @@ async function handle(ctx: Context): Promise<Response> {
     {name:"celestrak",enabled:true,kind:"external",supports_single_fetch:true,supports_group_fetch:true,supports_catalog:true},
   ]});
 
+  // Explicit capability boundary: Sites has no qualified contact adapter yet.
+  if (a === "contacts" && id === "capabilities" && method === "GET")
+    return response({available:false,reason:"Contact visibility is not yet available in the Sites runtime"});
+  if (a === "contacts" && id === "admission" && method === "GET")
+    return error(501,"Contact prediction is unavailable in the Sites runtime");
+  if (a === "contacts" && (id === "current" || id === "products") && method === "POST")
+    return error(501,"Contact visibility is not yet available in the Sites runtime");
+
   if (a === "ground-stations" && action.length <= 2) {
     if (!id && method === "GET") return response({ground_stations:(await rows(db,
       "SELECT * FROM sites_ground_stations WHERE visitor_id=? ORDER BY name,id",visitor)).map(groundStationPayload)});

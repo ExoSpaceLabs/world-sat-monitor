@@ -108,6 +108,8 @@ class JsonSettingsStoreTests(unittest.TestCase):
             path = Path(temporary) / "settings.json"
             raw = AppSettings().model_dump(mode="json")
             raw["map"].pop("ground_station_hidden_cone_ids")
+            raw["map"].pop("ground_station_hidden_marker_ids")
+            raw["map"].pop("ground_station_contacts_visible")
             raw["map"].pop("ground_station_volume_opacity")
             raw["map"].pop("ground_station_render_extent_km")
             raw["map"]["ground_station_cone_range_km"] = 4500
@@ -118,12 +120,18 @@ class JsonSettingsStoreTests(unittest.TestCase):
             self.assertTrue(saved.map.ground_station_cones_visible)
             self.assertEqual(saved.map.ground_station_hidden_cone_ids, [])
             self.assertNotIn("ground_station_cone_range_km", saved.map.model_dump())
+            self.assertEqual(saved.map.ground_station_hidden_marker_ids, [])
+            self.assertFalse(saved.map.ground_station_contacts_visible)
+            saved.map.ground_station_contacts_visible = True
+            saved.map.ground_station_hidden_marker_ids = [17]
             saved.map.ground_station_hidden_cone_ids = [42]
             self.assertEqual(saved.map.ground_station_render_extent_km,5000)
             saved.map.ground_station_volume_opacity = 0.35
             saved.map.ground_station_render_extent_km = 10000
             store.save(saved)
             self.assertEqual(store.load().map.ground_station_hidden_cone_ids, [42])
+            self.assertEqual(store.load().map.ground_station_hidden_marker_ids, [17])
+            self.assertTrue(store.load().map.ground_station_contacts_visible)
             self.assertAlmostEqual(store.load().map.ground_station_volume_opacity, 0.35)
             self.assertEqual(store.load().map.ground_station_render_extent_km,10000)
 

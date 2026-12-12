@@ -282,6 +282,30 @@ CREATE TABLE IF NOT EXISTS ground_stations (
 """
 
 
+CONTACT_PRODUCTS_SQL = r"""
+CREATE TABLE IF NOT EXISTS contact_products (
+    run_id UUID NOT NULL REFERENCES propagation_runs(id) ON DELETE CASCADE,
+    station_id BIGINT NOT NULL REFERENCES ground_stations(id) ON DELETE CASCADE,
+    geometry_key TEXT NOT NULL CHECK (char_length(geometry_key) = 64),
+    algorithm_version TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('running','ready','error')),
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    coverage JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(coverage) = 'array'),
+    windows JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(windows) = 'array'),
+    sample_count INTEGER NOT NULL DEFAULT 0 CHECK (sample_count >= 0),
+    started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    completed_at TIMESTAMPTZ,
+    retry_at TIMESTAMPTZ,
+    error TEXT,
+    PRIMARY KEY (run_id, station_id, geometry_key, algorithm_version),
+    CHECK (status <> 'ready' OR completed_at IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS ix_contact_products_station ON contact_products(station_id,run_id);
+CREATE INDEX IF NOT EXISTS ix_contact_products_cleanup ON contact_products(updated_at);
+"""
+
+
 def migrate_schema() -> bool:
     """Apply legacy conversion and additive worker/application schema updates.
 
@@ -322,6 +346,7 @@ BEGIN
             CHECK (max_range_km > 0 AND max_range_km <= 9007199254740991);
     END IF;
 END; $migration$""")
+        connection.execute(CONTACT_PRODUCTS_SQL)
         connection.commit()
         return migrated_legacy
 

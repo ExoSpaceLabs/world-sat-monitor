@@ -68,8 +68,8 @@ activation and elevation with new nominal range default, and repeated migration
 must not reset a configured range. Settings tests cover old display-range removal,
 per-station volume choices, opacity and independent Map reset.
 
-Ground-station display note: hiding station markers also hides their labels;
-visibility volumes remain independently controlled and can remain visible.
+Ground-station display note (superseded by GS-04 visibility hierarchy below):
+hiding station markers now suppresses all dependent display layers.
 
 Optional range (#59): station max_range_km is null (no configured nominal
 slant-range restriction) or a positive integer in km, bounded only by JSON safe
@@ -109,3 +109,217 @@ wait for settingsReady inside the MapLibre construction effect instead of
 conditionally mounting the entire component. Synchronize desired preferences
 before initialization. The existing SSR regression remains intact and now
 checks the loading-state host without a prematurely created WebGL canvas.
+
+GS-04 display eligibility (user decision): enabled in Manager AND globally
+shown AND individually shown in Settings. Per-station marker hide preferences
+persist independently of per-station volume choices; hide/show does not modify
+activation or physical parameters. Global or individual hiding suppresses
+marker, name, cone and future live contact processing/rendering. Cones and live
+contact lines are independently toggled; cone toggle, hidden cone IDs, rendering
+extent and opacity must never affect contact eligibility. The live contact client
+must send only committed eligible station IDs, stop requests and discard stale
+responses when scope changes; backend additionally rejects/skips disabled
+stations before numerical evaluation. Camera occlusion is not a visibility
+preference. Future explicit analysis requests are separate from live rendering
+scope and may choose enabled stations regardless of their map display setting.
+
+### GS-04B contact snapshot contract (Compose)
+
+GET /api/v1/contacts/capabilities reports availability and request limits.
+POST /api/v1/contacts/current accepts explicit station_ids, satellite_ids and
+at (timezone-aware simulation UTC). Limits: 200 stations, 512 satellites,
+4096 pairs per request, timestamp within 15 days of current UTC. Duplicate IDs
+are deduplicated; over-budget requests rejected, never silently truncated.
+Only enabled requested stations are evaluated. Missing and disabled IDs are
+reported; if all requested stations are excluded, no orbital query is performed.
+Satellite selection does not enforce active status (group members can be displayed
+without individual activation). Clients must supply only shown station IDs for
+live visualization. Map visibility is not stored in physical station records.
+
+A single bounded query reads the latest completed covering run and ECEF sample
+brackets, in a repeatable-read read-only transaction. Uses the same interpolation
+as position endpoints; no upstream fetch or SGP4 execution in the request.
+No extrapolation; reject gaps above the stored run's expected tier-specific cadence + 1 s.
+Element freshness uses existing provider policy at max(request time, wall UTC);
+stale/unknown non-mock sources fail closed. Synthetic fixtures remain explicitly
+marked. Each satellite carries state time, ECEF, run/element IDs, epoch, age,
+freshness and bracket timestamps. Range rate is approximate linear ECEF sample
+slope, null at a single exact sample. Each pair reports geometry, visibility
+and rejection reason; no actual RF claim. Sites capability explicitly unavailable
+until a separately qualified adapter is implemented. No fake contact lines.
+
+GS-04C initial live client: independent persistent Contact lines toggle (off
+by default). Requests only enabled/shown committed stations and the actual
+Single/Group position frame. The response is accepted only for matching
+station scope, position time and propagation run ID; old responses are
+aborted and discarded. No contact polling while the parent station layer or
+contact toggle is off. Sites capability failure is shown explicitly. A dedicated
+3D line layer reads Earth depth and uses true orbital altitude (including when
+group markers are in Nadir mode); it does not depend on cone geometry, opacity,
+or rendering distance. Green geometric lines, amber for synthetic fixtures,
+black over the Earth disk on Street. The visual endpoint uses the surface marker
+on the spherical map and actual ECEF satellite radius; WGS84 eligibility remains
+server-side. Contact results are snapshot-based, not continuous RF availability.
+
+Live contact client coalesces frames with at most one in-flight request per
+stable selection and a 250 ms minimum interval. Results for outdated frames
+are not rendered (including at accelerated time or slow API responses); this
+can transiently suppress lines instead of displaying incorrect positions.
+The dedicated layer remains installed while the eligible scope is active, with
+empty buffers when no qualified contacts are available, avoiding per-frame
+WebGL resource churn. Automated tests cover scope exclusion, run/time matching,
+true altitude and flat-world clipping, actual Compose snapshot integration and
+live cone-independent request suppression. Native browser qualification pending.
+
+Group regression also verifies that switching into a real fixture group and
+changing its marker placement to Nadir retains the contact line at orbital
+altitude, using geometry-derived maximum altitude diagnostics. Single/Group
+selection clears obsolete contact frames before the next position update.
+
+### GS-04D: precomputed contact products (#62, architecture correction)
+
+Native acceptance of the snapshot implementation: 18/19 PASS; Group/Nadir
+native test unavailable with current satellites (automated test passed in CI
+#524). The live line briefly disappears while the next snapshot is calculated.
+This is not the final architecture. The live renderer will consume persisted
+backend contact products rather than request numerical evaluation for each
+position update. PR #58 stays draft until the replacement is qualified.
+
+Products are keyed by propagation run, station ID, physical geometry hash and
+algorithm/policy version. Store compact half-open UTC coverage and visibility
+intervals, with explicit readiness/provenance; empty visibility with known
+coverage is not equivalent to unavailable data. The initial interval kernel
+partitions each valid ECEF linear interpolation segment at analytic candidate
+boundaries and classifies intervals using the existing WGS84 point kernel.
+This handles interior-only short windows without requiring a positive stored
+sample. It is not independent SGP4 boundary refinement or RF qualification.
+Future #47 must address propagation/interpolation accuracy and pass metrics.
+
+Planned backend stage reconciles completed propagation runs with enabled and
+shown stations and uses bounded durable work. Physical station changes and new
+runs invalidate affected keys; display-only changes do not. Hiding/disabling
+stations suppresses new live jobs and lines. Re-show can reuse valid products or
+backfill missing ones. Contact-line toggle remains independent of cone controls;
+proposed eager products for enabled/shown stations allow instant line toggling.
+Retain valid matching generations across refreshes; never apply stale or mismatched
+geometry/run data. New products awaiting computation must be explicitly pending.
+Subsequent API and client increments must remove frame-triggered evaluation.
+This commit adds only the pure interval kernel and tests, not the persistence,
+worker, read API or replacement renderer. Existing snapshot path remains active.
+
+#### GS-04D persistence and worker
+
+PostgreSQL contact_products uses (run_id, station_id, geometry_key,
+algorithm_version) as its immutable product identity. Coverage and windows are
+compact JSON UTC interval arrays; a ready empty window list is valid. Missing
+row = pending; running/error/ready persisted, with attempts and retry_at.
+Foreign keys cascade station/run deletion. Superseded, obsolete-geometry or
+unmonitored products are pruned in bounded batches after retention (24h default).
+Physical geometry is fingerprinted without station name, activation or display
+preferences. The current monitored run is selected from satellite_current_state;
+active satellites and leased displayed group members are eligible. Older runs
+are not proactively backfilled. Protect leased groups in trajectory retention.
+
+The separate contact-predictor service uses the same backend image and a
+read-only mount of the atomically saved global settings file. Only enabled and
+shown stations are eligible, independent of cones and contact toggle. It polls
+for missing current generation pairs; no provider fetch, no propagation job
+modification. A PostgreSQL session advisory lock permits one calculation at a
+time (including multiple worker processes); claim commits before computation,
+crash leaves a reclaimable running row. Server-side cursor fetches 256 samples;
+recheck scope, geometry and current run every 128 samples and before publish.
+Retry failures with bounded exponential delay. No new computation for a ready
+matching key; hidden matching products can be reused. Missing coverage remains
+explicit. The worker's health port is 8012. API/live client still use the old
+snapshot implementation pending the cached read/client stages; do not treat
+this commit as a completed flicker fix. Reconciliation query and full backlog
+throughput still require constellation-scale qualification.
+
+CI qualification added: deterministic scope/cadence tests and real PostgreSQL
+integration for product persistence, no duplicate work on rename/show/hide or
+child toggles, physical-key invalidation, new generation, durable claim recovery,
+cancellation before publication, retry backoff, bounded cleanup and FK cascade.
+Compose qualification verifies the dedicated predictor health endpoint. This is
+not a constellation-scale throughput qualification of the contact worker.
+
+#### GS-04D.4 cached read contract
+
+POST /api/v1/contacts/products accepts station_ids and runs (one exact
+satellite_id/run_id per satellite), no display timestamp. Uses current committed
+station geometry keys and the algorithm version. Returns source provenance,
+validity cutoff, coverage and windows for ready products, explicit pending,
+running, error or unavailable status, missing/disabled station and unavailable
+run lists. Matching old retained products may be read; missing old generations
+are unavailable rather than enqueued. Ready empty windows with valid coverage
+mean no contact. Bounds: 200 stations, 512 satellites, 4096 pairs, 100000
+interval records per response; over-budget requests rejected explicitly.
+Read-only repeatable-read transaction, no scans of trajectory samples, worker
+enqueue, propagation or point geometry calculations. The same read contract is
+reusable for the future timeline. Current snapshot endpoint retained for
+explicit diagnostic/analysis calculations, not intended for live rendering.
+Sites returns 501 for products until a compatible adapter exists.
+
+#### GS-04D.5 cache-driven contact renderer
+
+Single and group position responses provide actual ECEF endpoints. The live
+client builds an eligibility key from committed physical station parameters
+and exact displayed satellite/run IDs only; timestamp and ECEF changes do not
+invalidate the key. It reads /contacts/products once for a ready scope, and
+retries pending/running/error products every two seconds (transport errors
+back off to five seconds). It never calls /contacts/current. Ready products
+remain usable during ordinary position updates and while other pairs load;
+only backend-qualified intervals, matching geometry/run and valid source age
+can generate lines. A new unmatched run or changed station must wait for its
+product, never inherit an old geometry. Backend interval membership is tested
+at the displayed position time using binary search; no visibility calculation
+in the browser. At a new generation pending products can temporarily suppress
+lines, which is an explicit limitation, not ordinary frame flicker. The API
+reports source freshness cutoff; wall and display time must both be valid.
+Sites capability boundary remains unchanged. Browser regression observes
+actual HTTP requests and verifies no snapshot requests or contact product
+reloads/dropouts across advancing position frames with ready products.
+
+#### GS-04D.6 initial scale qualification
+
+The contact benchmark adds 5,000 distinct completed runs and eight stations
+(40,000 ready product keys) to an isolated PostgreSQL fixture. It measures
+read_products at 100 and 512 satellites (800 / 4,096 pairs), with 12 synthetic
+windows plus coverage per product; measures idle reconciliation and one missing
+key at full fixture size. CI regression budgets: 2 s cached-read p95 and 1.5 s
+reconciliation p95. These are conservative engineering guards, not SLAs.
+Kernel timing separately measures eight station pairs against one synthetic
+14-day future + 48-hour history tiered trajectory and reports serial CPU-only
+backlog estimates. This is not a full 5,000-satellite worker completion or real
+orbit accuracy benchmark. Report the observed results before deciding further
+optimization or operational scope limits.
+
+#### Contact capacity policy (user decision)
+
+Maximum 1,000 distinct monitored satellites for the entire live contact predictor,
+not per station, group or request. Orbital monitoring and rendering limits are
+unchanged. Individually active satellites take priority over display-leased group
+members; stable ascending database ID within each tier. Released slots admit
+waiting objects. The same SQL admission is applied to claims, cancellation
+checks, obsolete-product retention, and cached product reads. Non-admitted
+satellites are explicitly outside allocation, not geometric no-contact results.
+GET /contacts/admission returns the current admitted IDs and limit. Existing
+ready products outside allocation are not returned by the live product endpoint;
+normal retention applies. The explicit diagnostic snapshot endpoint remains a
+separate bounded tool, not a live prediction path. Per-request bounds remain
+512 satellites and 4,096 pairs; the client may batch reads for the admitted scope.
+The benchmark keeps 5,000 orbital objects but only seeds 8,000 admitted contact
+products and tests the exclusion and slot-release boundary. This bounds satellite
+count, not total station count, runtime or refresh throughput.
+
+The live client reads the global admission list only while contacts are enabled
+and stations are shown, refreshes that small list every 15 seconds independent
+of simulation frames, and intersects it with the displayed satellites. The
+orbital group itself is unchanged. Contact reads are sequential batches of at
+most 512 satellites and 1,024 pairs; a 413 interval-budget response is bisected
+until it fits or a single pair fails explicitly. Only incomplete batches are
+retried; already ready batches remain cached. Excluded displayed satellites
+are counted in the contact status. Allocation changes are reflected at the
+next admission refresh (or scope changes); backend claim/read checks use the
+current allocation immediately. This is a fixed initial capacity policy, not
+a user-editable priority list. Manual priority configuration and parallel
+prediction remain future improvements.

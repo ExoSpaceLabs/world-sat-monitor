@@ -552,8 +552,9 @@ class BrowserSmokeTests(unittest.TestCase):
             expect(panel.get_by_role("button", name="ADD STATION", exact=True)).to_be_visible()
             panel = self._settings("GROUND STATIONS")
             self.page.wait_for_timeout(350)
+            panel.get_by_label("Station markers",exact=True).check()
             before = self._capture_globe("cone-off")
-            expect(panel.get_by_text("Turning off station markers also hides station names. Visibility volumes remain independently controlled and may still be visible without markers or names.", exact=True)).to_be_visible()
+            expect(panel.get_by_text("Only enabled, shown stations can display names, visibility cones or contact lines. Cones and contact lines are independent; hiding a station suspends both without clearing your preferences.", exact=True)).to_be_visible()
             panel.get_by_label("Visibility cones", exact=True).check()
             expect(status).to_have_attribute("data-ready", "true", timeout=20000)
             expect(status).not_to_have_attribute("data-vertices", "0")
@@ -564,6 +565,21 @@ class BrowserSmokeTests(unittest.TestCase):
             station_url = BASE_URL + "/api/v1/ground-stations/" + str(station["id"])
             self.assertTrue(self.context.request.get(station_url).json()["enabled"])
             closed_vertices=int(status.get_attribute("data-vertices"))
+            marker=self.page.locator(f".ground-station-marker[data-station-id='{station['id']}']")
+            panel.get_by_label("Show station "+name,exact=True).uncheck()
+            expect(marker).to_have_count(0)
+            expect(status).to_have_attribute("data-vertices","0")
+            expect(panel.get_by_label("Show volume for "+name,exact=True)).to_be_checked()
+            self.assertTrue(self.context.request.get(station_url).json()["enabled"])
+            panel.get_by_label("Show station "+name,exact=True).check()
+            expect(marker).to_have_count(1)
+            expect(status).to_have_attribute("data-vertices",str(closed_vertices))
+            panel.get_by_label("Station markers",exact=True).uncheck()
+            expect(marker).to_have_count(0)
+            expect(status).to_have_attribute("data-vertices","0")
+            expect(panel.get_by_label("Visibility cones",exact=True)).to_be_checked()
+            panel.get_by_label("Station markers",exact=True).check()
+            expect(status).to_have_attribute("data-vertices",str(closed_vertices))
             panel=self._gs_manager()
             panel.get_by_role("button",name="Edit "+name).click()
             panel.get_by_label("Nominal range mode",exact=True).select_option("unlimited")
@@ -627,6 +643,8 @@ class BrowserSmokeTests(unittest.TestCase):
             expect(status).not_to_have_attribute("data-vertices", "0")
             panel = self._settings("GROUND STATIONS")
             panel.get_by_label("Show volume for " + name, exact=True).uncheck()
+            panel.get_by_label("Show station "+name,exact=True).uncheck()
+            expect(marker).to_have_count(0)
             expect(status).to_have_attribute("data-vertices", "0")
             expect(self.page.locator("footer")).to_contain_text("SETTINGS SAVED", timeout=15000)
             self.page.reload(wait_until="domcontentloaded")
@@ -634,6 +652,10 @@ class BrowserSmokeTests(unittest.TestCase):
             panel = self._settings("GROUND STATIONS")
             expect(panel.get_by_label("Visibility cones", exact=True)).to_be_checked()
             expect(panel.get_by_label("Show volume for " + name, exact=True)).not_to_be_checked()
+            expect(panel.get_by_label("Show station "+name,exact=True)).not_to_be_checked()
+            expect(marker).to_have_count(0)
+            panel.get_by_label("Show station "+name,exact=True).check()
+            expect(marker).to_have_count(1)
             expect(status).to_have_attribute("data-vertices", "0")
             panel.get_by_label("Show volume for " + name, exact=True).check()
             expect(status).not_to_have_attribute("data-vertices", "0")
@@ -715,5 +737,167 @@ class BrowserSmokeTests(unittest.TestCase):
                 current=self.context.request.get(BASE_URL+"/api/v1/ground-stations/"+str(station["id"])).json()
                 self.assertEqual(current["max_range_km"],station["max_range_km"])
         finally:
+            for station in stations:
+                self.context.request.delete(BASE_URL+"/api/v1/ground-stations/"+str(station["id"]))
+
+    def test_ui_016_contact_api_persisted_ecef_snapshot(self):
+        capabilities=self.context.request.get(BASE_URL+"/api/v1/contacts/capabilities").json()
+        if TARGET=="sites":
+            self.assertFalse(capabilities["available"])
+            return
+        self.assertTrue(capabilities["available"])
+        self._open()
+        # The existing synthetic fixture is propagated and persisted by Compose.
+        response=self.context.request.get(BASE_URL+"/api/v1/satellites/999999999/position")
+        self.assertEqual(response.status,200,response.text())
+        state=response.json()
+        position=state["position"]
+        stations=[]
+        try:
+            for lat,lon,enabled in [(position["lat_deg"],position["lon_deg"],True),
+                                     (position["lat_deg"],position["lon_deg"],False)]:
+                created=self.context.request.post(BASE_URL+"/api/v1/ground-stations",data={
+                    "name":"QA-CONTACT-"+uuid.uuid4().hex[:8],"latitude_deg":lat,"longitude_deg":lon,
+                    "altitude_m":0,"min_elevation_deg":0,"max_range_km":None,"enabled":enabled})
+                self.assertEqual(created.status,201,created.text())
+                stations.append(created.json())
+            request={"station_ids":[s["id"] for s in stations],
+                     "satellite_ids":[state["satellite"]["id"]],"at":state["at"]}
+            contacts=self.context.request.post(BASE_URL+"/api/v1/contacts/current",data=request)
+            self.assertEqual(contacts.status,200,contacts.text())
+            snapshot=contacts.json()
+            self.assertEqual(snapshot["disabled_station_ids"],[stations[1]["id"]])
+            self.assertEqual(len(snapshot["contacts"]),1)
+            self.assertTrue(snapshot["contacts"][0]["visible"])
+            self.assertGreater(snapshot["contacts"][0]["elevation_deg"],85)
+            self.assertEqual(snapshot["satellites"][0]["source"]["run_id"],state["source"]["run_id"])
+            for axis in ("x_ecef_km","y_ecef_km","z_ecef_km"):
+                self.assertAlmostEqual(snapshot["satellites"][0]["position_ecef_km"][axis],position[axis],places=5)
+            self.assertFalse(snapshot["rf_verified"])
+            request["station_ids"]=[stations[1]["id"]]
+            empty=self.context.request.post(BASE_URL+"/api/v1/contacts/current",data=request).json()
+            self.assertEqual(empty["contacts"],[])
+            self.assertEqual(empty["satellites"],[])
+        finally:
+            for station in stations:
+                self.context.request.delete(BASE_URL+"/api/v1/ground-stations/"+str(station["id"]))
+
+    def test_ui_017_live_contact_lines_independent_of_cones_and_station_scope(self):
+        if TARGET=="sites":
+            self.skipTest("Sites explicitly does not support live contacts yet")
+        response=self.context.request.get(BASE_URL+"/api/v1/satellites/999999999/position")
+        self.assertEqual(response.status,200,response.text())
+        state=response.json()
+        position=state["position"]
+        stations=[]
+        group_id=None
+        requests=[]
+        snapshot_requests=[]
+        position_requests=[]
+        def observe(request):
+            if request.method=="POST" and request.url.endswith("/api/v1/contacts/products"):
+                requests.append(request.post_data_json)
+            if request.method=="POST" and request.url.endswith("/api/v1/contacts/current"):
+                snapshot_requests.append(request.url)
+            if request.method=="GET" and "/api/v1/satellites/999999999/position?" in request.url:
+                position_requests.append(request.url)
+        self.page.on("request",observe)
+        try:
+            for index,enabled in enumerate([True,True,False]):
+                created=self.context.request.post(BASE_URL+"/api/v1/ground-stations",data={
+                    "name":"QA-LIVE-"+str(index)+"-"+uuid.uuid4().hex[:8],
+                    "latitude_deg":position["lat_deg"],"longitude_deg":position["lon_deg"],
+                    "altitude_m":0,"min_elevation_deg":0,"max_range_km":None,"enabled":enabled})
+                self.assertEqual(created.status,201,created.text())
+                stations.append(created.json())
+            group_name="QA-CONTACT-GROUP-"+uuid.uuid4().hex[:8]
+            group_response=self.context.request.post(BASE_URL+"/api/v1/groups",data={"name":group_name,"group_type":"custom"})
+            self.assertEqual(group_response.status,201,group_response.text())
+            group_id=group_response.json()["id"]
+            member=self.context.request.post(BASE_URL+f"/api/v1/groups/{group_id}/members",data={"satellite_id":state["satellite"]["id"]})
+            self.assertEqual(member.status,201,member.text())
+            settings=self.context.request.get(BASE_URL+"/api/v1/settings").json()
+            settings["map"]["time_scale"]=1
+            settings["map"]["ground_station_hidden_marker_ids"]=[stations[1]["id"]]
+            self.assertEqual(self.context.request.put(BASE_URL+"/api/v1/settings",data=settings).status,200)
+            self._open()
+            panel=self._settings("GROUND STATIONS")
+            expect(panel.get_by_label("Visibility cones",exact=True)).not_to_be_checked()
+            panel.get_by_label("Station markers",exact=True).check()
+            panel.get_by_label("Contact lines",exact=True).check()
+            status=self.page.locator("[data-layer='ground-station-contacts']")
+            expect(status).to_have_attribute("data-links","1",timeout=30000)
+            expect(status).to_have_attribute("data-ready","true",timeout=30000)
+            expect(status).not_to_have_attribute("data-vertices","0")
+            self.assertTrue(requests)
+            self.assertEqual(requests[-1]["station_ids"],[stations[0]["id"]])
+            self._capture_globe("contact-line-without-cone")
+            # Ready product remains applicable across changing position frames.
+            self.page.evaluate("""() => {
+                window.contactDrops=0;
+                const target=document.querySelector("[data-layer=ground-station-contacts]");
+                const observer=new MutationObserver(records=>{
+                    for(const change of records)if(change.oldValue==="0"||target.getAttribute("data-links")==="0")window.contactDrops++;
+                });
+                observer.observe(target,{attributes:true,attributeFilter:["data-links"],attributeOldValue:true});
+                window.contactObserver=observer;
+            }""")
+            ready_requests=len(requests)
+            first_positions=len(position_requests)
+            self.page.wait_for_timeout(3500)
+            self.assertGreater(len(position_requests),first_positions)
+            self.assertGreater(len(set(position_requests)),1)
+            self.assertEqual(len(requests),ready_requests,"Ready contact product reloaded per frame")
+            self.assertEqual(self.page.evaluate("window.contactDrops"),0,"Contact line disappeared during ordinary frame updates")
+            self.page.evaluate("window.contactObserver.disconnect()")
+            self.assertEqual(snapshot_requests,[],"Renderer must never call diagnostic snapshot API")
+            panel.get_by_label("Visibility cones",exact=True).check()
+            expect(self.page.locator("[data-layer='ground-station-cones']")).not_to_have_attribute("data-vertices","0")
+            panel.get_by_label("Visibility cones",exact=True).uncheck()
+            expect(status).to_have_attribute("data-links","1")
+            panel.get_by_label("Show station "+stations[0]["name"],exact=True).uncheck()
+            expect(status).to_have_attribute("data-links","0")
+            count=len(requests)
+            self.page.wait_for_timeout(1200)
+            self.assertEqual(len(requests),count,"Hidden stations still requested for contacts")
+            panel.get_by_label("Show station "+stations[0]["name"],exact=True).check()
+            expect(status).to_have_attribute("data-links","1",timeout=30000)
+            panel.get_by_label("Station markers",exact=True).uncheck()
+            expect(status).to_have_attribute("data-links","0")
+            expect(panel.get_by_label("Contact lines",exact=True)).to_be_checked()
+            count=len(requests)
+            self.page.wait_for_timeout(1200)
+            self.assertEqual(len(requests),count,"Global station gate did not stop contact processing")
+            panel.get_by_label("Station markers",exact=True).check()
+            expect(status).to_have_attribute("data-links","1",timeout=30000)
+            panel.get_by_label("Contact lines",exact=True).uncheck()
+            expect(status).to_have_attribute("data-links","0")
+            count=len(requests)
+            self.page.wait_for_timeout(1200)
+            self.assertEqual(len(requests),count,"Disabled contact toggle did not stop processing")
+            panel.get_by_label("Contact lines",exact=True).check()
+            expect(status).to_have_attribute("data-links","1",timeout=30000)
+            self.page.get_by_role("group",name="Display mode").get_by_role("button",name="GROUP",exact=True).click()
+            listing=self.page.get_by_label("Group display list")
+            group=listing.locator(".group-display-row").filter(has_text=group_name)
+            expect(group).to_be_visible(timeout=15000)
+            group.click()
+            expect(self.page.locator("footer")).to_contain_text("1/1 POSITIONS READY",timeout=30000)
+            expect(status).to_have_attribute("data-links","1",timeout=30000)
+            expect(status).to_have_attribute("data-ready","true",timeout=30000)
+            self.assertGreater(int(status.get_attribute("data-max-altitude-m")),100000)
+            trigger=self.page.get_by_role("button",name="Open settings",exact=True)
+            if trigger.get_attribute("aria-expanded")!="true":
+                trigger.click()
+            self.page.get_by_label("Application settings",exact=True).get_by_role("tab",name="ORBITAL",exact=True).click()
+            orbit=self.page.get_by_label("Group settings",exact=True)
+            orbit.get_by_role("button",name="NADIR",exact=True).click()
+            expect(status).to_have_attribute("data-links","1",timeout=30000)
+            self.assertGreater(int(status.get_attribute("data-max-altitude-m")),100000)
+            self._capture_globe("contact-group-nadir")
+            self.assertEqual(snapshot_requests,[],"Group renderer must use cached products only")
+        finally:
+            if group_id is not None:
+                self.context.request.delete(BASE_URL+f"/api/v1/groups/{group_id}")
             for station in stations:
                 self.context.request.delete(BASE_URL+"/api/v1/ground-stations/"+str(station["id"]))
