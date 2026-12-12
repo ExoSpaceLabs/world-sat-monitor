@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import math
 from pathlib import Path
 import unittest
 
@@ -52,6 +53,7 @@ def centre_pixel_difference(first, second):
 
 
 from playwright.sync_api import sync_playwright, expect
+from visual_fixture import DRAW_PROBE, colour_pixels, centre, require_contact_pixels, require_track_pixels
 
 BASE_URL = os.getenv("WORLDSAT_UI_BASE_URL", "http://localhost:3000").rstrip("/")
 TARGET = os.getenv("WORLDSAT_UI_TARGET", "compose").lower()
@@ -1052,3 +1054,155 @@ vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
         self.assertLessEqual(min(front["lit"]),front["start"]+3,
                              "Near-facing station anchor disappeared")
         self.assertGreaterEqual(max(front["lit"]),front["end"]-3)
+
+
+    def test_ui_019_rendered_orbit_nadir_contact_pixels(self):
+        """Actual application scene; deterministic synthetic visual inputs.
+
+        Other cases exercise real propagation and product APIs. Here only the
+        selected position, track and product response are fixed at a known
+        visible geometry, so a hidden/backside orbit cannot pass by accident.
+        """
+        if TARGET == "sites":
+            self.skipTest("Deterministic contact visual fixture requires Compose")
+        response = self.context.request.get(BASE_URL + "/api/v1/satellites/999999999/position")
+        self.assertTrue(response.ok, response.text())
+        state = response.json()
+        fixed = datetime.fromisoformat(state["at"].replace("Z", "+00:00"))
+        iso = lambda t: t.astimezone(timezone.utc).isoformat()
+        lat, lon, alt = 18.0, 35.0, 1500.0
+        p, l, radius = math.radians(lat), math.radians(lon), 6371 + alt
+        state["position"].update(lat_deg=lat, lon_deg=lon, altitude_km=alt, heading_deg=60,
+            x_ecef_km=radius*math.cos(p)*math.cos(l),
+            y_ecef_km=radius*math.cos(p)*math.sin(l), z_ecef_km=radius*math.sin(p))
+        state["source"]["is_mock"] = True
+        sat_id, run_id = state["satellite"]["id"], state["source"]["run_id"]
+        self.assertTrue(run_id)
+        track = {"resolution_seconds":60, "source":{"is_mock":True}, "points":[
+            {"time":iso(fixed+timedelta(minutes=m)), "lat_deg":y, "lon_deg":x,
+             "altitude_km":alt, "segment":"history" if m<=0 else "prediction"}
+            for m,y,x in [(-20,-8,-18),(-10,5,9),(-5,12,23),(0,lat,lon),(5,26,45),(10,32,55)]
+        ]}
+        station_response = self.context.request.post(BASE_URL + "/api/v1/ground-stations", data={
+            "name":"QA-PIXELS-"+uuid.uuid4().hex[:8], "latitude_deg":18, "longitude_deg":0,
+            "altitude_m":0, "min_elevation_deg":0, "max_range_km":None, "enabled":True})
+        self.assertEqual(station_response.status, 201, station_response.text())
+        station = station_response.json()
+        station_url = BASE_URL + "/api/v1/ground-stations/" + str(station["id"])
+        try:
+            settings = self.context.request.get(BASE_URL+"/api/v1/settings").json()
+            settings["map"].update(basemap="dark", space_environment=False, debug=False,
+                time_scale=1, ground_stations_visible=True, ground_station_names_visible=False,
+                ground_station_cones_visible=False, ground_station_contacts_visible=True)
+            settings["orbit"]["direction_vector_enabled"] = False
+            settings["orbit"]["path"].update(enabled=True, mode="orbit")
+            self.assertEqual(self.context.request.put(BASE_URL+"/api/v1/settings", data=settings).status,200)
+            window = {"start":iso(fixed-timedelta(hours=1)), "end":iso(fixed+timedelta(hours=1))}
+            source_station = {**station, "geometry_key":"qa-visual-only"}
+            run = {"satellite_id":sat_id,"run_id":run_id,"is_mock":True,"freshness":"fresh",
+                "valid_until":window["end"],"generated_at":iso(fixed),
+                "start_time":window["start"],"end_time":window["end"],"source_element_set_id":None}
+            product = {"satellite_id":sat_id,"station_id":station["id"],"run_id":run_id,
+                "geometry_key":"qa-visual-only","status":"ready","coverage":[window],
+                "windows":[window],"completed_at":iso(fixed),"retry_at":None}
+            products = {"generated_at":iso(fixed),"algorithm_version":"qa-visual-only",
+                "model":"synthetic visual fixture","rf_verified":False,"stations":[source_station],
+                "runs":[run],"products":[product],"missing_station_ids":[],"disabled_station_ids":[],
+                "unavailable_run_ids":[],"excluded_satellite_ids":[]}
+            requests = []
+            def product_route(route):
+                requests.append(route.request.post_data_json)
+                route.fulfill(json=products)
+            self.page.route(re.compile(re.escape(BASE_URL)+r"/api/v1/satellites/999999999/position\?.*"), lambda route: route.fulfill(json=state))
+            self.page.route(re.compile(re.escape(BASE_URL)+r"/api/v1/satellites/999999999/track\?.*"), lambda route: route.fulfill(json=track))
+            self.page.route(BASE_URL+"/api/v1/contacts/products", product_route)
+            self.page.add_init_script(DRAW_PROBE)
+            self.page.clock.set_fixed_time(fixed)
+            canvas = self._open()
+            details = self.page.get_by_role("button", name="Toggle display details")
+            if details.get_attribute("aria-expanded") == "true":
+                details.click()
+            marker = self.page.locator(".satellite-marker")
+            core = marker.locator(".satellite-core")
+            anchor = self.page.locator(f".ground-station-marker[data-station-id='{station['id']}']")
+            status = self.page.locator("[data-layer='ground-station-contacts']")
+            expect(marker).to_have_attribute("data-visibility","visible",timeout=30000)
+            expect(anchor).to_be_visible(timeout=30000)
+            expect(status).to_have_attribute("data-links","1",timeout=30000)
+            expect(status).to_have_attribute("data-ready","true",timeout=30000)
+            self.assertTrue(requests)
+            self.assertEqual(requests[-1]["station_ids"],[station["id"]])
+            self.assertEqual(requests[-1]["runs"],[{"satellite_id":sat_id,"run_id":run_id}])
+            self.page.wait_for_function(
+                "() => window.__worldsatVisualProbe.attempted.contact>1 && window.__worldsatVisualProbe.attempted.track>1",
+                timeout=30000)
+            # Hide only DOM marker overlays in the line screenshots. The real
+            # MapLibre canvas and its final WebGL compositing remain untouched.
+            overlay_style = ".satellite-marker,.ground-station-marker{visibility:hidden!important}"
+            def screenshot(name):
+                return canvas.screenshot(
+                    path=str(ARTIFACTS/(self._testMethodName+"-"+name+".png")),
+                    animations="disabled", style=overlay_style)
+            def capture(mode):
+                expect(status).to_have_attribute("data-placement",mode)
+                expect(status).to_have_attribute("data-links","1")
+                expect(status).to_have_attribute("data-ready","true")
+                if mode=="orbit":
+                    expect(status).not_to_have_attribute("data-max-altitude-m","0")
+                else:
+                    expect(status).to_have_attribute("data-max-altitude-m","0")
+                self.page.wait_for_function("""mode => {
+                    const marker=document.querySelector('.satellite-marker');
+                    const core=marker?.querySelector('.satellite-core');
+                    if(!core)return false;
+                    const a=marker.getBoundingClientRect(),b=core.getBoundingClientRect();
+                    const d=Math.hypot(a.x+a.width/2-b.x-b.width/2,a.y+a.height/2-b.y-b.height/2);
+                    return mode==='orbit'?d>8:d<2;
+                }""",arg=mode,timeout=15000)
+                marker_png = core.screenshot(path=str(ARTIFACTS/(self._testMethodName+"-"+mode+"-marker.png")))
+                marker_image = Image.open(BytesIO(marker_png)).convert("RGB")
+                pixel = marker_image.getpixel((marker_image.width//2,marker_image.height//2))
+                self.assertGreater(min(pixel),185,"Rendered selected satellite core is not visibly bright")
+                box=canvas.bounding_box()
+                relative=lambda element: tuple(v-o for v,o in zip(centre(element.bounding_box()),(box["x"],box["y"])))
+                gs, sat = relative(anchor), relative(core)
+                on = screenshot(mode+"-on")
+                # Negative control: no production changes; renderer still
+                # reports ready but its real draw calls are deliberately omitted.
+                before=self.page.evaluate("""() => {
+                    const p=window.__worldsatVisualProbe;
+                    p.suppressed=true;return {...p.skipped};
+                }""")
+                try:
+                    self.page.wait_for_function("""before => {
+                        const p=window.__worldsatVisualProbe.skipped;
+                        return p.contact>before.contact && p.track>before.track;
+                    }""",arg=before,timeout=15000)
+                    expect(status).to_have_attribute("data-links","1")
+                    expect(status).to_have_attribute("data-ready","true")
+                    off=screenshot(mode+"-draws-suppressed")
+                finally:
+                    self.page.evaluate("() => {window.__worldsatVisualProbe.suppressed=false;}")
+                roi=(min(gs[0],sat[0])-12,min(gs[1],sat[1])-12,
+                     max(gs[0],sat[0])+12,max(gs[1],sat[1])+12)
+                contact_on=colour_pixels(on,"contact",roi)
+                contact_off=colour_pixels(off,"contact",roi)
+                track_on=colour_pixels(on,"track")
+                track_off=colour_pixels(off,"track")
+                # Difference from the suppressed image excludes unchanged
+                # background colours and other UI, not just status flags.
+                require_contact_pixels(contact_on-contact_off,gs,sat)
+                require_track_pixels(track_on-track_off,sat)
+                with self.assertRaises(AssertionError):
+                    require_contact_pixels(contact_off,gs,sat)
+                with self.assertRaises(AssertionError):
+                    require_track_pixels(track_off,sat)
+                diff=ImageChops.difference(Image.open(BytesIO(on)).convert("RGB"),Image.open(BytesIO(off)).convert("RGB"))
+                diff.save(ARTIFACTS/(self._testMethodName+"-"+mode+"-diff.png"))
+                print(f"Visual {mode}: contact pixels={len(contact_on-contact_off)}, track pixels={len(track_on-track_off)}, marker offset={math.dist(centre(marker.bounding_box()),centre(core.bounding_box())):.2f}",flush=True)
+            capture("orbit")
+            self._settings("ORBITAL").get_by_role("button",name="NADIR",exact=True).click()
+            self.page.get_by_label("Application settings").get_by_role("button",name="Close settings").click()
+            capture("nadir")
+        finally:
+            self.context.request.delete(station_url)

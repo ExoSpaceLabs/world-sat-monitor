@@ -30,7 +30,8 @@ SHARDS = {
     ],
     "contacts": [
         "test_ui_013_ground_station_management_and_rendering",
-        "test_ui_017_live_contact_lines_independent_of_cones_and_station_scope"
+        "test_ui_017_live_contact_lines_independent_of_cones_and_station_scope",
+        "test_ui_019_rendered_orbit_nadir_contact_pixels"
     ]
 }
 
