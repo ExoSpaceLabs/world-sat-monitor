@@ -143,6 +143,8 @@ jobs:
           PYTHONPATH: backend
           DATABASE_URL: postgresql://worldsat:worldsat@localhost:5432/worldsat
         run: python backend/tests/integration_contact_products.py
+      - name: Install API test client
+        run: python -m pip install "httpx>=0.27,<1"
       - name: Verify provider-owned ground station registry
         env:
           PYTHONPATH: backend

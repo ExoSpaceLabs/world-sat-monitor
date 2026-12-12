@@ -63,6 +63,14 @@ try:
         assert upsert_catalogue_station(connection,source)==changed
         assert upsert_catalogue_station(connection,newer)==changed
     # SQL also rejects duplicated identity and inconsistent origins.
+    try:
+        with connect() as connection:
+            connection.execute("""INSERT INTO ground_stations(origin,provider,provider_station_id,name,latitude_deg,longitude_deg,altitude_m,source_fetched_at,source_metadata)
+                SELECT origin,provider,provider_station_id,name,latitude_deg,longitude_deg,altitude_m,source_fetched_at,source_metadata
+                FROM ground_stations WHERE id=%s""",(station_id,))
+        raise AssertionError("duplicate identity accepted")
+    except errors.UniqueViolation:
+        pass
     for statement,params in [
         ("UPDATE ground_stations SET origin='custom' WHERE id=%s",(station_id,)),
         ("UPDATE ground_stations SET origin='provider' WHERE id=%s",(custom_id,)),
