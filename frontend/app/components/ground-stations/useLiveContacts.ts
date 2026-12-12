@@ -1,19 +1,23 @@
 "use client";
 import {useEffect,useMemo,useState} from "react";
-import {productScopeKey,productRequestFromScope,selectProductLines,productNeedsRefresh,type ContactCapabilities,type ContactRenderFrame,type ContactLine,type ContactProducts} from "../../domain/contact";
+import {admittedContactFrame,batchProductRequests,mergeProductResponses,productScopeKey,productRequestFromScope,selectProductLines,productNeedsRefresh,type ContactAdmission,type ContactCapabilities,type ContactRenderFrame,type ContactLine,type ContactProducts} from "../../domain/contact";
 import type {GroundStation} from "../../domain/ground-station";
-import {getContactCapabilities,getContactProducts} from "../../services/contacts-api";
+import {getContactCapabilities,getContactAdmission,getBoundedContactProducts} from "../../services/contacts-api";
 
 type Result={scope:string;products:ContactProducts|null;message:string};
 const EMPTY:ContactLine[]=[];
 const PENDING_REFRESH_MS=2000;
 const ERROR_REFRESH_MS=5000;
+const ADMISSION_REFRESH_MS=15000;
+const CLIENT_BATCH_PAIRS=1024;
 export function useLiveContacts(stations:GroundStation[],frame:ContactRenderFrame|null,enabled:boolean){
-  // Scope excludes the display timestamp and ECEF coordinates. Ordinary
-  // position frames therefore never restart this product-loading effect.
-  const scope=useMemo(()=>productScopeKey(stations,frame,enabled),[stations,frame,enabled]);
   const [capability,setCapability]=useState<ContactCapabilities|null>(null);
+  const [admission,setAdmission]=useState<ContactAdmission|null>(null);
+  const [admissionError,setAdmissionError]=useState("");
   const [result,setResult]=useState<Result|null>(null);
+  const eligible=useMemo(()=>admittedContactFrame(frame,admission),[frame,admission]);
+  // The key changes with allocation/geometry/run changes, never orbital frames.
+  const scope=useMemo(()=>productScopeKey(stations,eligible,enabled),[stations,eligible,enabled]);
   useEffect(()=>{
     if(!enabled)return;
     const controller=new AbortController();
@@ -22,28 +26,50 @@ export function useLiveContacts(stations:GroundStation[],frame:ContactRenderFram
       .catch(error=>{if(!controller.signal.aborted)setCapability({available:false,reason:error instanceof Error?error.message:String(error)});});
     return()=>controller.abort();
   },[enabled]);
+  const admissionEnabled=enabled&&stations.length>0&&capability?.available===true;
+  useEffect(()=>{
+    if(!admissionEnabled)return;
+    const controller=new AbortController();
+    let timer:number|undefined;
+    async function refresh(){
+      try{
+        const value=await getContactAdmission(AbortSignal.any([controller.signal,AbortSignal.timeout(5000)]));
+        if(!controller.signal.aborted){setAdmission(value);setAdmissionError("");}
+      }catch(error){
+        if(!controller.signal.aborted){setAdmission(null);setAdmissionError(error instanceof Error?error.message:String(error));}
+      }
+      if(!controller.signal.aborted)timer=window.setTimeout(()=>void refresh(),ADMISSION_REFRESH_MS);
+    }
+    void refresh();
+    return()=>{controller.abort();if(timer!==undefined)window.clearTimeout(timer);};
+  },[admissionEnabled]);
   useEffect(()=>{
     if(!scope||!capability?.available)return;
     const controller=new AbortController();
     const request=productRequestFromScope(scope);
     let timer:number|undefined;
     const later=(ms:number)=>{if(!controller.signal.aborted)timer=window.setTimeout(()=>void refresh(),ms);};
+    const batches=batchProductRequests(request,capability.max_satellites??512,Math.min(CLIENT_BATCH_PAIRS,capability.max_pairs??4096));
+    const completed=new Map<number,ContactProducts>();
     async function refresh(){
       if(controller.signal.aborted)return;
-      const pairs=request.station_ids.length*request.runs.length;
-      if(request.station_ids.length>(capability?.max_stations??200)||request.runs.length>(capability?.max_satellites??512)||pairs>(capability?.max_pairs??4096)){
-        setResult(old=>({scope,products:old?.products??null,message:"Contact selection exceeds runtime budget; reduce shown stations or displayed satellites."}));
+      if(request.station_ids.length>(capability?.max_stations??200)||request.runs.length>(capability?.max_monitored_satellites??1000)){
+        setResult(old=>({scope,products:old?.products??null,message:"Contact selection exceeds runtime budget; reduce shown stations."}));
         return;
       }
       try{
-        const products=await getContactProducts(request,AbortSignal.any([controller.signal,AbortSignal.timeout(10000)]));
-        if(controller.signal.aborted)return;
+        for(let i=0;i<batches.length;i++){
+          const cached=completed.get(i);
+          if(cached&&!productNeedsRefresh(cached))continue;
+          const parts=await getBoundedContactProducts(batches[i],AbortSignal.any([controller.signal,AbortSignal.timeout(30000)]));
+          if(controller.signal.aborted)return;
+          completed.set(i,mergeProductResponses(parts));
+        }
+        const products=mergeProductResponses([...completed.values()]);
         setResult({scope,products,message:""});
         if(productNeedsRefresh(products))later(PENDING_REFRESH_MS);
       }catch(error){
         if(controller.signal.aborted)return;
-        // Keep still-matching ready products during retry, rather than clear
-        // valid lines simply because a cache read failed.
         setResult(old=>({scope,products:old?.products??null,message:error instanceof Error?error.message:String(error)}));
         later(ERROR_REFRESH_MS);
       }
@@ -52,14 +78,15 @@ export function useLiveContacts(stations:GroundStation[],frame:ContactRenderFram
     return()=>{controller.abort();if(timer!==undefined)window.clearTimeout(timer);};
   },[scope,capability]);
   const products=result?.products??null;
-  // Even before effect cleanup, current scope and exact run/geometry checks
-  // reject hidden, disabled, stale and mismatched products synchronously.
-  const lines=useMemo(()=>enabled&&scope&&products&&frame&&capability?.available?selectProductLines(products,stations,frame,Date.now()):EMPTY,[enabled,scope,products,frame,stations,capability]);
+  const lines=useMemo(()=>enabled&&scope&&products&&eligible&&capability?.available?selectProductLines(products,stations,eligible,Date.now()):EMPTY,[enabled,scope,products,eligible,stations,capability]);
   const active=Boolean(scope&&capability?.available);
   const current=result?.scope===scope?result:null;
   const pending=current?.products?.products.filter(p=>p.status!=="ready"&&p.status!=="unavailable").length??0;
   const unavailable=current?.products?.products.filter(p=>p.status==="unavailable").length??0;
-  const message=!enabled?"Disabled":!stations.length?"No shown stations":!scope?"Waiting for displayed orbital state":!capability?"Checking capability":!capability.available?capability.reason??"Unavailable":!current?"Loading contact products":current.message||
-    `${lines.length} geometric contact${lines.length===1?"":"s"}${pending?` · ${pending} products pending`:""}${unavailable?` · ${unavailable} unavailable`:""}${lines.some(l=>l.synthetic)?" · synthetic fixture included":""}`;
+  const excluded=frame&&admission?frame.objects.length-(eligible?.objects.length??0):0;
+  const limit=admission?.max_monitored_satellites??1000;
+  const suffix=excluded?` · ${excluded} displayed satellites outside contact allocation (global max ${limit})`:"";
+  const message=!enabled?"Disabled":!stations.length?"No shown stations":!capability?"Checking capability":!capability.available?capability.reason??"Unavailable":admissionError?"Contact allocation unavailable: "+admissionError:!admission?"Loading contact allocation":!scope?("No admitted orbital state"+suffix):!current?"Loading contact products"+suffix:current.message||
+    `${lines.length} geometric contact${lines.length===1?"":"s"}${pending?` · ${pending} products pending`:""}${unavailable?` · ${unavailable} unavailable`:""}${lines.some(l=>l.synthetic)?" · synthetic fixture included":""}${suffix}`;
   return {lines,message,active};
 }

@@ -1,6 +1,6 @@
 import type {GroundStation} from "./ground-station";
 
-export type ContactCapabilities={available:boolean;reason?:string;max_stations?:number;max_satellites?:number;max_pairs?:number};
+export type ContactCapabilities={available:boolean;reason?:string;max_stations?:number;max_satellites?:number;max_pairs?:number;max_monitored_satellites?:number};
 export type ContactFrame={at:string;objects:{id:number;runId:string|null}[]};
 export type ContactSource={run_id:string|null;freshness:string;is_mock:boolean};
 export type ContactSnapshot={
@@ -62,7 +62,7 @@ export type ContactProducts={
   generated_at:string;algorithm_version:string;model:string;rf_verified:boolean;
   stations:(Pick<GroundStation,"id"|"latitude_deg"|"longitude_deg"|"altitude_m"|"min_elevation_deg"|"max_range_km"|"enabled">&{geometry_key:string})[];
   runs:ContactProductRun[];products:ContactProduct[];
-  missing_station_ids:number[];disabled_station_ids:number[];unavailable_run_ids:string[];
+  missing_station_ids:number[];disabled_station_ids:number[];unavailable_run_ids:string[];excluded_satellite_ids:number[];
 };
 type ScopeStation=[number,number,number,number,number,number|null];
 type ProductScope={stations:ScopeStation[];runs:ContactProductRequest["runs"]};
@@ -121,4 +121,38 @@ export function selectProductLines(products:ContactProducts,stations:GroundStati
 }
 export function productNeedsRefresh(products:ContactProducts):boolean{
   return products.products.some(p=>p.status==="pending"||p.status==="running"||p.status==="error");
+}
+
+
+export type ContactAdmission={max_monitored_satellites:number;satellite_ids:number[]};
+
+export function admittedContactFrame(frame:ContactRenderFrame|null,admission:ContactAdmission|null):ContactRenderFrame|null{
+  if(!frame||!admission)return null;
+  const admitted=new Set(admission.satellite_ids);
+  return {...frame,objects:frame.objects.filter(o=>admitted.has(o.id))};
+}
+
+export function batchProductRequests(request:ContactProductRequest,maxSatellites:number,maxPairs:number):ContactProductRequest[]{
+  const perBatch=Math.max(1,Math.min(maxSatellites,Math.floor(maxPairs/request.station_ids.length)));
+  const batches:ContactProductRequest[]=[];
+  for(let i=0;i<request.runs.length;i+=perBatch)batches.push({station_ids:request.station_ids,runs:request.runs.slice(i,i+perBatch)});
+  return batches;
+}
+
+export function mergeProductResponses(parts:ContactProducts[]):ContactProducts{
+  if(!parts.length)throw Error("Missing contact product response");
+  const latest=parts[parts.length-1];
+  const unique=<T,K>(items:T[],key:(item:T)=>K)=>[...new Map(items.map(item=>[key(item),item])).values()];
+  // A station edited during a multi-batch read must not accidentally validate
+  // a product from the older physical generation. Geometry keys are checked
+  // again by selectProductLines against the merged station records.
+  return {...latest,
+    stations:unique(parts.flatMap(p=>p.stations),s=>s.id),
+    runs:unique(parts.flatMap(p=>p.runs),r=>r.run_id),
+    products:unique(parts.flatMap(p=>p.products),p=>p.run_id+":"+p.station_id),
+    missing_station_ids:[...new Set(parts.flatMap(p=>p.missing_station_ids))],
+    disabled_station_ids:[...new Set(parts.flatMap(p=>p.disabled_station_ids))],
+    unavailable_run_ids:[...new Set(parts.flatMap(p=>p.unavailable_run_ids))],
+    excluded_satellite_ids:[...new Set(parts.flatMap(p=>p.excluded_satellite_ids))],
+  };
 }

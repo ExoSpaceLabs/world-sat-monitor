@@ -310,3 +310,16 @@ separate bounded tool, not a live prediction path. Per-request bounds remain
 The benchmark keeps 5,000 orbital objects but only seeds 8,000 admitted contact
 products and tests the exclusion and slot-release boundary. This bounds satellite
 count, not total station count, runtime or refresh throughput.
+
+The live client reads the global admission list only while contacts are enabled
+and stations are shown, refreshes that small list every 15 seconds independent
+of simulation frames, and intersects it with the displayed satellites. The
+orbital group itself is unchanged. Contact reads are sequential batches of at
+most 512 satellites and 1,024 pairs; a 413 interval-budget response is bisected
+until it fits or a single pair fails explicitly. Only incomplete batches are
+retried; already ready batches remain cached. Excluded displayed satellites
+are counted in the contact status. Allocation changes are reflected at the
+next admission refresh (or scope changes); backend claim/read checks use the
+current allocation immediately. This is a fixed initial capacity policy, not
+a user-editable priority list. Manual priority configuration and parallel
+prediction remain future improvements.

@@ -81,3 +81,18 @@ test("cached products drive half-open time membership and moving orbital endpoin
   assert.equal(selectProductLines(pending,[station],moved,wall).length,0);
   assert.equal(selectProductLines({...cached,products:[{...cached.products[0],coverage:[]}]},[station],moved,wall).length,0);
 });
+
+
+import {admittedContactFrame,batchProductRequests} from "../app/domain/contact.ts";
+test("global admission keeps orbital display scope independent and batches every admitted object",()=>{
+  const largeFrame={at,objects:Array.from({length:5000},(_,i)=>({id:i+1,runId:"r"+(i+1),target:[6871,0,0]}))};
+  const admittedIds=Array.from({length:1000},(_,i)=>i*2+1);
+  const admitted=admittedContactFrame(largeFrame,{max_monitored_satellites:1000,satellite_ids:admittedIds});
+  assert.equal(largeFrame.objects.length,5000);
+  assert.deepEqual(admitted.objects.map(o=>o.id),admittedIds);
+  const request=productRequestFromScope(productScopeKey(Array.from({length:8},(_,i)=>({...station,id:i+1})),admitted,true));
+  const batches=batchProductRequests(request,512,1024);
+  assert.ok(batches.every(b=>b.runs.length<=512&&b.runs.length*b.station_ids.length<=1024));
+  assert.deepEqual(batches.flatMap(b=>b.runs.map(r=>r.satellite_id)),admittedIds);
+  assert.equal(admittedContactFrame(largeFrame,null),null);
+});
