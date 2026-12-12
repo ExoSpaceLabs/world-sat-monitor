@@ -74,5 +74,12 @@ class Settings:
     propagation_cleanup_interval_seconds: int = int(os.getenv("PROPAGATION_CLEANUP_INTERVAL_SECONDS", "300"))
     propagation_cleanup_batch_size: int = int(os.getenv("PROPAGATION_CLEANUP_BATCH_SIZE", "250000"))
 
+    contact_poll_seconds: float = float(os.getenv("CONTACT_POLL_SECONDS", "2"))
+    contact_health_port: int = int(os.getenv("CONTACT_HEALTH_PORT", "8012"))
+    contact_retention_hours: int = max(1, int(os.getenv("CONTACT_RETENTION_HOURS", "24")))
+    contact_cleanup_interval_seconds: int = max(10, int(os.getenv("CONTACT_CLEANUP_INTERVAL_SECONDS", "300")))
+    contact_cleanup_batch_size: int = max(1, int(os.getenv("CONTACT_CLEANUP_BATCH_SIZE", "1000")))
+    contact_retry_base_seconds: int = max(1, int(os.getenv("CONTACT_RETRY_BASE_SECONDS", "10")))
+    contact_retry_max_seconds: int = max(1, int(os.getenv("CONTACT_RETRY_MAX_SECONDS", "600")))
 
 settings = Settings()

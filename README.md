@@ -156,6 +156,7 @@ flowchart LR
     API --> DB[(PostgreSQL)]
     Provider[orbital-provider] --> DB
     Propagator[propagator] --> DB
+    Contacts[contact-predictor] <--> DB
     CelesTrak --> Provider
 ```
 
@@ -168,9 +169,10 @@ The services have deliberately narrow ownership:
 | `backend` | Client-facing satellite/group/settings/query API and interpolation of stored state. |
 | `orbital-provider` | Orbital-source acquisition, normalization, deduplication, provider state, and propagation-job creation. |
 | `propagator` | SGP4 execution and storage of propagation runs, trajectory samples, and current state. |
+| `contact-predictor` | Precomputes persistent geometric contact windows for eligible stations from completed propagation runs. Cached rendering integration remains in progress. |
 | `db` | PostgreSQL durable state and propagation-job queue. |
 
-`backend`, `orbital-provider`, and `propagator` currently share the same Python container image, but run as independent services with separate entry points.
+`backend`, `orbital-provider`, `propagator`, and `contact-predictor` currently share the same Python container image, but run as independent services with separate entry points.
 
 ## Orbital data model
 
@@ -330,7 +332,7 @@ ghcr.io/exospacelabs/world-sat-monitor-frontend
 ghcr.io/exospacelabs/world-sat-monitor-backend
 ```
 
-The backend image is reused by the API, orbital-provider, and propagator services.
+The backend image is reused by the API, orbital-provider, propagator, and contact-predictor services.
 
 See [`docs/deployment.md`](docs/deployment.md) for the release/deployment contract.
 

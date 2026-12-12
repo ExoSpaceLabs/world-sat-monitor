@@ -29,7 +29,20 @@ class ReleaseContractTests(unittest.TestCase):
         self.assertNotIn("build:", IMAGE_COMPOSE)
         self.assertIn("ghcr.io/exospacelabs/world-sat-monitor-frontend", IMAGE_COMPOSE)
         self.assertIn("ghcr.io/exospacelabs/world-sat-monitor-backend", IMAGE_COMPOSE)
-        self.assertEqual(IMAGE_COMPOSE.count("world-sat-monitor-backend:${WORLDSAT_IMAGE_TAG"), 3)
+        # API and all three workers must use the same release-tagged backend image.
+        self.assertEqual(IMAGE_COMPOSE.count("world-sat-monitor-backend:${WORLDSAT_IMAGE_TAG"), 4)
+        for compose, expected_image in (
+            (LOCAL_COMPOSE, "world-sat-monitor-backend:local"),
+            (IMAGE_COMPOSE, f"ghcr.io/exospacelabs/world-sat-monitor-backend:${{WORLDSAT_IMAGE_TAG:-{VERSION}}}"),
+        ):
+            for service in ("backend", "orbital-provider", "propagator", "contact-predictor"):
+                with self.subTest(service=service, image=expected_image):
+                    block = compose.split(f"\n  {service}:\n", 1)[1].split("\n  db:", 1)[0]
+                    block = block.split("\n\n  ", 1)[0]
+                    self.assertIn(f"    image: {expected_image}\n", block)
+            predictor = compose.split("\n  contact-predictor:\n", 1)[1].split("\n  db:", 1)[0]
+            self.assertIn('command: ["python", "-m", "app.contact_service"]', predictor)
+            self.assertIn("settings_data:/data:ro", predictor)
 
     def test_image_publication_is_main_only_ci_gated_and_version_immutable(self):
         self.assertIn("workflow_run:", PUBLISH)

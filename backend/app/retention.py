@@ -12,7 +12,7 @@ def prune_obsolete_position_samples(
     """Delete trajectory rows from superseded runs while retaining run metadata.
 
     The latest completed run and the current-state source run are protected for
-    active satellites. Prediction-quality rows reference propagation_runs, not
+    monitored satellites and temporarily displayed group members. Prediction-quality rows reference propagation_runs, not
     position_samples, so quality history remains intact after sample cleanup.
     Inactive satellites do not pin old trajectory samples indefinitely.
     """
@@ -27,10 +27,16 @@ def prune_obsolete_position_samples(
     )
     cursor = connection.execute(
         """
-        WITH latest_active_runs AS (
+        WITH requested_satellites AS (
+            SELECT id FROM satellites WHERE active
+            UNION
+            SELECT gm.satellite_id FROM satellite_group_members gm
+            JOIN satellite_groups g ON g.id=gm.group_id
+            WHERE g.display_requested_until > NOW()
+        ), latest_active_runs AS (
             SELECT DISTINCT ON (pr.satellite_id) pr.id
             FROM propagation_runs pr
-            JOIN satellites s ON s.id = pr.satellite_id AND s.active
+            JOIN requested_satellites s ON s.id = pr.satellite_id
             WHERE pr.status = 'completed'
             ORDER BY pr.satellite_id, pr.generated_at DESC, pr.id DESC
         ),
@@ -39,7 +45,7 @@ def prune_obsolete_position_samples(
             UNION
             SELECT scs.source_run_id
             FROM satellite_current_state scs
-            JOIN satellites s ON s.id = scs.satellite_id AND s.active
+            JOIN requested_satellites s ON s.id = scs.satellite_id
         ),
         candidates AS (
             SELECT ps.ctid

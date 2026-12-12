@@ -193,6 +193,9 @@ export type GroupPosition = {
     lon_deg: number;
     altitude_km: number;
     heading_deg: number | null;
+    x_ecef_km?: number;
+    y_ecef_km?: number;
+    z_ecef_km?: number;
   } | null;
   source: {
     run_id: string;

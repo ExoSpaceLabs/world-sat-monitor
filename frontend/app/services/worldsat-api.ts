@@ -1,3 +1,4 @@
+import {ecefTarget} from "../domain/contact.ts";
 import type {
   CatalogSearchResult,
   GroupOrbitalSourceStatus,
@@ -24,8 +25,10 @@ const DEFAULT_APP_SETTINGS: AppSettings = {
     debug: false,
     time_scale: 1,
     ground_stations_visible: false,
+    ground_station_hidden_marker_ids: [],
     ground_station_names_visible: true,
     ground_station_cones_visible: false,
+    ground_station_contacts_visible: false,
     ground_station_hidden_cone_ids: [],
     ground_station_volume_opacity: 1,
     ground_station_render_extent_km: 5000,
@@ -56,9 +59,9 @@ const DEFAULT_APP_SETTINGS: AppSettings = {
 type PositionResponse = {
   satellite: {id: number; norad_id: string | null; name: string; active: boolean};
   at: string;
-  position: {lat_deg: number; lon_deg: number; altitude_km: number; heading_deg: number};
+  position: {lat_deg: number; lon_deg: number; altitude_km: number; heading_deg: number; x_ecef_km?:number; y_ecef_km?:number; z_ecef_km?:number};
   interpolated: boolean;
-  source: {is_mock: boolean; step_seconds: number; source_element_set_id: number | null};
+  source: {run_id?: string; is_mock: boolean; step_seconds: number; source_element_set_id: number | null};
 };
 
 type TrackResponse = {
@@ -135,8 +138,10 @@ function normalizeAppSettings(payload: AppSettingsWire): AppSettings {
       debug: typeof map.debug === "boolean" ? map.debug : DEFAULT_APP_SETTINGS.map.debug,
       time_scale: typeof map.time_scale === "number" && Number.isFinite(map.time_scale) ? map.time_scale : DEFAULT_APP_SETTINGS.map.time_scale,
       ground_stations_visible: map.ground_stations_visible === true,
+      ground_station_hidden_marker_ids: Array.isArray(map.ground_station_hidden_marker_ids) ? [...new Set(map.ground_station_hidden_marker_ids.filter((id):id is number=>typeof id==="number"&&Number.isSafeInteger(id)&&id>0))] : [],
       ground_station_names_visible: map.ground_station_names_visible !== false,
       ground_station_cones_visible: map.ground_station_cones_visible === true,
+      ground_station_contacts_visible: map.ground_station_contacts_visible === true,
       ground_station_hidden_cone_ids: Array.isArray(map.ground_station_hidden_cone_ids) ? [...new Set(map.ground_station_hidden_cone_ids.filter((id):id is number=>typeof id==="number"&&Number.isSafeInteger(id)&&id>0))] : [],
       ground_station_volume_opacity: typeof map.ground_station_volume_opacity==="number"&&Number.isFinite(map.ground_station_volume_opacity)?Math.min(1,Math.max(0,map.ground_station_volume_opacity)):1,
       ground_station_render_extent_km: typeof map.ground_station_render_extent_km==="number"&&Number.isFinite(map.ground_station_render_extent_km)?Math.min(10000,Math.max(500,Math.round(map.ground_station_render_extent_km/500)*500)):5000,
@@ -262,7 +267,7 @@ export function releaseSatelliteGroupDisplay(groupId: number): Promise<void> {
   return requestJson<void>(`/api/v1/groups/${groupId}/display`, {method: "DELETE"});
 }
 
-export async function getSatellitePosition(noradId: number | string, at: Date): Promise<{satellite: Satellite; isMock: boolean; interpolated: boolean}> {
+export async function getSatellitePosition(noradId: number | string, at: Date): Promise<{satellite: Satellite; isMock: boolean; interpolated: boolean; stateTime:string; satelliteId:number; runId:string|null; positionEcef:[number,number,number]|null}> {
   const payload = await requestJson<PositionResponse>(`/api/v1/satellites/${encodeURIComponent(String(noradId))}/position?at=${encodeURIComponent(at.toISOString())}`);
   return {
     satellite: {
@@ -275,6 +280,7 @@ export async function getSatellitePosition(noradId: number | string, at: Date): 
     },
     isMock: payload.source.is_mock,
     interpolated: payload.interpolated,
+    stateTime:payload.at,satelliteId:payload.satellite.id,runId:payload.source.run_id??null,positionEcef:ecefTarget(payload.position),
   };
 }
 

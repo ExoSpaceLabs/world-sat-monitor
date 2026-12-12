@@ -30,6 +30,9 @@ class WorkerSchemaContractTests(unittest.TestCase):
         self.assertIn("provider_fetch_state", MIGRATIONS)
         self.assertIn("satellite_current_state", MIGRATIONS)
         self.assertIn("pg_advisory_xact_lock", MIGRATIONS)
+        self.assertIn("CONTACT_PRODUCTS_SQL", MIGRATIONS)
+        self.assertIn("CREATE TABLE IF NOT EXISTS contact_products", SCHEMA)
+        self.assertIn("CREATE TABLE IF NOT EXISTS contact_products", MIGRATIONS)
 
     def test_job_claim_uses_skip_locked(self):
         self.assertIn("FOR UPDATE OF pj SKIP LOCKED", STORE)
@@ -39,6 +42,8 @@ class WorkerSchemaContractTests(unittest.TestCase):
         self.assertIn('command: ["python", "-m", "app.provider_service"]', COMPOSE)
         self.assertIn("propagator:", COMPOSE)
         self.assertIn('command: ["python", "-m", "app.propagator_service"]', COMPOSE)
+        self.assertIn("contact-predictor:", COMPOSE)
+        self.assertIn('command: ["python", "-m", "app.contact_service"]', COMPOSE)
 
 
 if __name__ == "__main__":

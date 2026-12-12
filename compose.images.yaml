@@ -130,6 +130,39 @@ services:
       retries: 8
       start_period: 15s
 
+  contact-predictor:
+    image: ghcr.io/exospacelabs/world-sat-monitor-backend:${WORLDSAT_IMAGE_TAG:-1.1.0}
+    container_name: world-sat-monitor-contact-predictor
+    restart: unless-stopped
+    command: ["python", "-m", "app.contact_service"]
+    environment:
+      DATABASE_URL: postgresql://worldsat:worldsat@db:5432/worldsat
+      APP_SETTINGS_PATH: /data/settings.json
+      CONTACT_POLL_SECONDS: "${CONTACT_POLL_SECONDS:-2}"
+      CONTACT_HEALTH_PORT: "8012"
+      CONTACT_RETENTION_HOURS: "${CONTACT_RETENTION_HOURS:-24}"
+      CONTACT_CLEANUP_INTERVAL_SECONDS: "${CONTACT_CLEANUP_INTERVAL_SECONDS:-300}"
+      CONTACT_CLEANUP_BATCH_SIZE: "${CONTACT_CLEANUP_BATCH_SIZE:-1000}"
+      CONTACT_RETRY_BASE_SECONDS: "${CONTACT_RETRY_BASE_SECONDS:-10}"
+      CONTACT_RETRY_MAX_SECONDS: "${CONTACT_RETRY_MAX_SECONDS:-600}"
+    depends_on:
+      backend:
+        condition: service_healthy
+    volumes:
+      - settings_data:/data:ro
+    expose:
+      - "8012"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import json,urllib.request; assert json.load(urllib.request.urlopen('http://localhost:8012/health',timeout=2))['status']=='ok'"
+      interval: 10s
+      timeout: 3s
+      retries: 8
+      start_period: 15s
+
   db:
     image: postgres:17-bookworm
     container_name: world-sat-monitor-db

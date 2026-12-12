@@ -93,7 +93,8 @@ def _position_at_payload(row: dict[str, Any], at: datetime) -> dict[str, Any]:
     return {
         "satellite": {"id": row["id"], "name": row["name"], "active": row["active"], "norad_id": row.get("norad_id"), "identifiers": row["identifiers"]},
         "state_time": at.isoformat(),
-        "position": {"lat_deg": geodetic.lat_deg, "lon_deg": geodetic.lon_deg, "altitude_km": geodetic.altitude_km, "heading_deg": heading},
+        "position": {"lat_deg": geodetic.lat_deg, "lon_deg": geodetic.lon_deg, "altitude_km": geodetic.altitude_km, "heading_deg": heading,
+                     "x_ecef_km": ecef.x_ecef_km, "y_ecef_km": ecef.y_ecef_km, "z_ecef_km": ecef.z_ecef_km},
         "source": {"run_id": str(row["source_run_id"]), "source_element_set_id": row["source_element_set_id"]},
     }
 
