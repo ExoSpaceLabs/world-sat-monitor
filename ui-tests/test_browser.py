@@ -59,6 +59,9 @@ if TARGET not in {"compose", "sites"}:
     raise ValueError("WORLDSAT_UI_TARGET must be 'compose' or 'sites'")
 if TARGET == "sites" and not BASE_URL.startswith("https://"):
     raise ValueError("Hosted Sites tests require an explicit HTTPS WORLDSAT_UI_BASE_URL")
+TRACE_MODE = os.getenv("WORLDSAT_UI_TRACE", "light")
+if TRACE_MODE not in {"light", "full", "off"}:
+    raise ValueError("WORLDSAT_UI_TRACE must be light, full or off")
 ARTIFACTS = Path("ui-artifacts")
 ARTIFACTS.mkdir(exist_ok=True)
 
@@ -85,16 +88,19 @@ class BrowserSmokeTests(unittest.TestCase):
             device_scale_factor=1, timezone_id="UTC", reduced_motion="reduce",
             is_mobile=mobile, has_touch=mobile,
         )
-        self.page = self.context.new_page()
+        self.addCleanup(self.context.close)
         self.page_errors = []
         self.console_errors = []
         self.unexpected_api_errors = []
         self.expected_api_errors = set()
         self.tiles_seen = []
-        self.page.on("pageerror", lambda error: self.page_errors.append(str(error)))
-        self.page.on("console", lambda message: self.console_errors.append(message.text)
-                     if message.type == "error" else None)
-        self.page.on("response", self._observe_api_response)
+        self.context.on("page", self._observe_page)
+        self.context.add_init_script("""
+          window.addEventListener('webglcontextlost', () => {
+            console.error('WORLDSAT_TEST_WEBGL_CONTEXT_LOST');
+          }, true);
+        """)
+        self.page = self.context.new_page()
         # Compose CI owns a disposable database and can reset shared settings.
         # Sites has no settings/reset endpoint: each browser context instead
         # starts with a new isolated guest cookie and default D1 state.
@@ -102,12 +108,19 @@ class BrowserSmokeTests(unittest.TestCase):
             reset = self.context.request.post(BASE_URL + "/api/v1/settings/reset")
             if not reset.ok:
                 raise AssertionError(f"Fixture settings reset failed: HTTP {reset.status}")
-        self.context.tracing.start(screenshots=True, snapshots=True, sources=True)
+        if TRACE_MODE != "off":
+            self.context.tracing.start(screenshots=TRACE_MODE == "full", snapshots=True,
+                                       sources=TRACE_MODE == "full")
         for pattern in (r"^https://services\.arcgisonline\.com/",
                         r"^https://server\.arcgisonline\.com/",
                         r"^https://tile\.openstreetmap\.org/"):
-            self.page.route(re.compile(pattern), self._serve_tile)
+            self.context.route(re.compile(pattern), self._serve_tile)
 
+    def _observe_page(self, page):
+        page.on("pageerror", lambda error: self.page_errors.append(str(error)))
+        page.on("console", lambda message: self.console_errors.append(message.text)
+                if message.type == "error" else None)
+        page.on("response", self._observe_api_response)
 
     def _observe_api_response(self, response):
         path = urlsplit(response.url).path
@@ -129,14 +142,17 @@ class BrowserSmokeTests(unittest.TestCase):
                 self.page.screenshot(path=str(ARTIFACTS / (self._testMethodName + ".png")))
         finally:
             try:
-                self.context.tracing.stop(
-                    path=str(ARTIFACTS / (self._testMethodName + "-trace.zip")))
+                if TRACE_MODE != "off":
+                    self.context.tracing.stop(
+                        path=str(ARTIFACTS / (self._testMethodName + "-trace.zip")))
             finally:
                 self.context.close()
         (ARTIFACTS / (self._testMethodName + "-console.txt")).write_text(
             "\n".join(self.console_errors + self.page_errors + self.unexpected_api_errors),
             encoding="utf-8",
         )
+        self.assertFalse(any("WORLDSAT_TEST_WEBGL_CONTEXT_LOST" in x for x in self.console_errors),
+                         "Browser WebGL context lost")
         self.assertEqual(self.page_errors, [], "Uncaught browser JavaScript errors")
         self.assertEqual(self.unexpected_api_errors, [], "Unexpected API HTTP 5xx responses")
 
@@ -148,7 +164,7 @@ class BrowserSmokeTests(unittest.TestCase):
         canvas = self.page.locator("[data-layer='globe-map'] canvas.maplibregl-canvas")
         expect(canvas).to_be_visible()
         self.assertTrue(canvas.evaluate(
-            "(canvas) => Boolean(canvas.getContext('webgl2')) && canvas.width > 0"
+            "(canvas) => Boolean(canvas.getContext('webgl2')) && !canvas.getContext('webgl2').isContextLost() && canvas.width > 0"
         ), "MapLibre WebGL2 rendering canvas is missing")
         return canvas
 
@@ -280,8 +296,6 @@ class BrowserSmokeTests(unittest.TestCase):
         midday = centre_shadow_effect("2026-03-20T12:00:00+00:00", "equinox-noon")
         self.page.close()
         self.page = self.context.new_page()
-        self.page.on("pageerror", lambda error: self.page_errors.append(str(error)))
-        self.page.on("response", self._observe_api_response)
         midnight = centre_shadow_effect("2026-03-20T00:00:00+00:00", "equinox-midnight")
         print(f"Terminator hemisphere ROI: noon={midday:.3f}, midnight={midnight:.3f}")
         self.assertGreater(midnight, 3.0,
