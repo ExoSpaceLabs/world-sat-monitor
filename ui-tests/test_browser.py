@@ -1013,7 +1013,7 @@ vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
           const hidden=draw(150,vertex,fragment);
           // Negative controls prove the assertions are sensitive to both faults.
           const oldDepth=draw(150,vertex.replace("gl_Position.z = 0.0;",""),fragment);
-          const noOcclusion=draw(150,vertex,fragment.replace("discard;","{}"));
+          const noOcclusion=draw(150,vertex,fragment.replace("if(t>0.0&&t<1.0&&radiusSquared<1.0-1e-6) discard;","/* intentional orbit occlusion fault */"));
           const front=draw(10,vertex,fragment);
           draw(150,vertex,fragment);
           return {hidden,oldDepth,noOcclusion,front,far};
