@@ -80,7 +80,7 @@ class ContactLayer implements CustomLayerInterface{
       gl.uniform1f(s.u("u_projection_transition"),p.projectionTransition);
       const transform=this.map._camera.transform;
       const camera=transform.cameraPosition;
-      gl.uniformMatrix4fv(s.u("u_contact_globe_matrix"),false,transform.modelViewProjectionMatrix);
+      gl.uniformMatrix4fv(s.u("u_contact_globe_matrix"),false,new Float32Array(transform.modelViewProjectionMatrix));
       gl.uniform1f(s.u("u_earth_radius_m"),EARTH_RADIUS_KM*1000);
       gl.uniform3f(s.u("u_camera"),camera[0],camera[1],camera[2]);
       gl.uniform1f(s.u("u_globe"),globe?1:0);gl.uniform1f(s.u("u_street"),usesStreetContrast(this.map)?1:0);

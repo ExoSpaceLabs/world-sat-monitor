@@ -991,7 +991,7 @@ vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
           // Negative controls prove the assertions are sensitive to both faults.
           const oldDepth=draw(150,vertex.replace("gl_Position.z = 0.0;",""),fragment);
           const noOcclusion=draw(150,vertex,fragment.replace("discard;","{}"));
-          const front=draw(30,vertex,fragment);
+          const front=draw(10,vertex,fragment);
           draw(150,vertex,fragment);
           return {hidden,oldDepth,noOcclusion,front,far};
         }""",{"vertex":vertex,"fragment":fragment})
