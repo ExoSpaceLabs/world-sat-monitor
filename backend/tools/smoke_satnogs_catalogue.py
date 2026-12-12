@@ -52,6 +52,7 @@ def main():
         items = result.get("results") if isinstance(result, dict) else result
         sample = items[0] if isinstance(items, list) and items else result
         types = {k: type(v).__name__ for k,v in sample.items()} if isinstance(sample, dict) else {}
+        print(f"Provider item count={len(items) if isinstance(items,list) else None}; array response={isinstance(result,list) or (isinstance(result,dict) and result.get('array_response') is True)}")
         print(f"Live GET {url}: {type(result).__name__}; "
               f"response keys={sorted(result) if isinstance(result, dict) else []}; "
               f"sample field types={types}; elapsed={time.monotonic()-started:.3f}s")
@@ -67,7 +68,7 @@ def main():
         station = None
         # A small number of bounded searches, with local pagination and
         # upstream cooldown respected. Names are search terms, not fixtures.
-        for term in ("SatNOGS", "Dwingeloo", "Kiruna"):
+        for term in ("CGBSAT-VHF", "M0EYT", "SV1IYO/A", "SatNOGS"):
             time.sleep(MIN_REQUEST_INTERVAL+0.1)
             first = require(client.get(BASE+"/satnogs/search",
                                        params={"q":term,"limit":1}),200)

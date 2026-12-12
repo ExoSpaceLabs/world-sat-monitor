@@ -22,6 +22,7 @@ LICENCE_URL = "https://creativecommons.org/licenses/by-sa/4.0/"
 LICENCE_SOURCE = "https://docs.satnogs.org/projects/satnogs-network/en/latest/api.html"
 MAX_BYTES = 2 * 1024 * 1024
 MAX_PAGE = 10000
+MAX_ARRAY_RECORDS = 10000
 CACHE_SECONDS = 300
 CACHE_ENTRIES = 128
 MIN_REQUEST_INTERVAL = 1.0  # local policy; not a claimed SatNOGS rate limit
@@ -107,9 +108,20 @@ class SatnogsCatalogue:
         try:
             with self._opener.open(req, timeout=10) as response:
                 raw = response.read(MAX_BYTES + 1)
+                links = response.headers.get_all('Link', [])
             if len(raw) > MAX_BYTES:
                 raise CatalogueUnavailable("SatNOGS response exceeds local size budget")
-            return json.loads(raw)
+            payload = json.loads(raw)
+            if isinstance(payload, list):
+                # Deployed SatNOGS returns arrays (live qualification #1).
+                # Preserve explicit next links if provided as HTTP headers.
+                next_link = None
+                for header in links:
+                    for match in re.finditer(r'<([^>]+)>\s*((?:;[^,]*)?)', header):
+                        if re.search(r';\s*rel\s*=\s*["\']?next["\']?(?:\s*;|\s*$)', match.group(2)):
+                            next_link = match.group(1)
+                return {"results":payload,"next":next_link,"array_response":True}
+            return payload
         except HTTPError as error:
             if error.code == 404:
                 return None
@@ -156,17 +168,21 @@ class SatnogsCatalogue:
             raise InvalidCatalogueQuery("invalid result limit")
         # Cursor is page:offset, not a URL; retain unconsumed results if the
         # requested page size is smaller than the upstream response.
-        if cursor is not None and not re.fullmatch(r"[1-9][0-9]{0,4}:[0-9]{1,3}", cursor):
+        if cursor is not None and not re.fullmatch(r"[1-9][0-9]{0,4}:[0-9]{1,4}", cursor):
             raise InvalidCatalogueQuery("invalid SatNOGS cursor")
         page, offset = map(int, cursor.split(":")) if cursor else (1, 0)
-        if page > MAX_PAGE or offset >= MAX_CATALOGUE_PAGE:
+        if page > MAX_PAGE or offset >= MAX_ARRAY_RECORDS:
             raise InvalidCatalogueQuery("cursor exceeds local search budget")
         selector = {"id": _positive_id(clean)} if clean.isdecimal() else {"name": clean}
         payload, fetched = self._load(ROOT + "?" + urlencode({**selector, "page":page}))
+        # Also accept direct arrays from a test transport or future adapters.
+        if isinstance(payload, list):
+            payload = {"results":payload,"next":None,"array_response":True}
         if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
             raise CatalogueUnavailable("unexpected SatNOGS page structure")
         records = payload["results"]
-        if len(records) > MAX_CATALOGUE_PAGE or offset > len(records):
+        cap = MAX_ARRAY_RECORDS if payload.get("array_response") is True else MAX_CATALOGUE_PAGE
+        if len(records) > cap or offset > len(records):
             raise CatalogueUnavailable("SatNOGS page exceeds local budget or cursor is stale")
         end = min(offset+limit, len(records))
         stations, rejected = [], 0
@@ -174,6 +190,8 @@ class SatnogsCatalogue:
         for raw in records[offset:end]:
             try:
                 station = normalize_station(raw, fetched)
+                if (clean.isdecimal() and station.provider_station_id != clean) or (not clean.isdecimal() and clean.casefold() not in station.name.casefold()):
+                    raise ValueError('station does not match query')
                 if station.provider_station_id in seen:
                     raise ValueError("duplicate station")
                 seen.add(station.provider_station_id)

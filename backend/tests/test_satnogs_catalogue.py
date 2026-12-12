@@ -40,9 +40,41 @@ class SatnogsCatalogueTests(unittest.TestCase):
             self.assertEqual(first.stations[0].fetched_at,second.stations[0].fetched_at)
             fetch.assert_called_once_with(ROOT+"?name=Fixture&page=1")
 
+    def test_live_array_contract_and_local_pagination(self):
+        catalogue=SatnogsCatalogue()
+        records=[{**RAW,"id":n} for n in range(1,151)]
+        with patch.object(catalogue,"_fetch",return_value=records) as fetch:
+            first=catalogue.search("Fixture",limit=100)
+            self.assertEqual(len(first.stations),100)
+            self.assertEqual(first.next_cursor,"1:100")
+            second=catalogue.search("Fixture",cursor=first.next_cursor)
+            self.assertEqual(len(second.stations),50)
+            self.assertIsNone(second.next_cursor)
+            self.assertEqual(second.stations[0].provider_station_id,"101")
+            fetch.assert_called_once()
+        with patch.object(SatnogsCatalogue(),"_fetch",return_value=[]):
+            empty=SatnogsCatalogue()
+            with patch.object(empty,"_fetch",return_value=[]):
+                self.assertEqual(empty.search("Fixture").stations,[])
+
+    def test_array_transport_preserves_next_header(self):
+        import json
+        from email.message import Message
+        from unittest.mock import MagicMock
+        catalogue=SatnogsCatalogue()
+        response=MagicMock()
+        response.headers=Message()
+        response.headers["Link"]='<'+ROOT+'?name=Fixture&page=2>; rel="next"'
+        response.read.return_value=json.dumps([RAW]).encode()
+        with patch.object(catalogue._opener,"open") as opener:
+            opener.return_value.__enter__.return_value=response
+            result=catalogue.search("Fixture")
+            self.assertEqual(result.next_cursor,"2:0")
+            self.assertEqual(result.stations[0].provider_station_id,"123")
+
     def test_invalid_queries_and_pagination(self):
         catalogue=SatnogsCatalogue()
-        for cursor in ["https://example.invalid","0:0","10001:0","1:100"]:
+        for cursor in ["https://example.invalid","0:0","10001:0","1:10000"]:
             with self.assertRaises(InvalidCatalogueQuery):
                 catalogue.search("Fixture",cursor=cursor)
         with patch.object(catalogue,"_fetch",return_value={"results":[RAW],"next":"https://example.invalid/api/stations/?page=2"}):
