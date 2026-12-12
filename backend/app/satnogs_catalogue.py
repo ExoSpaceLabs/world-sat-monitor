@@ -18,6 +18,7 @@ from .ground_station_catalogue import CataloguePage, CatalogueStation, MAX_CATAL
 
 ROOT = "https://network.satnogs.org/api/stations/"
 LICENCE = "CC BY-SA"
+LICENCE_URL = "https://creativecommons.org/licenses/by-sa/4.0/"
 LICENCE_SOURCE = "https://docs.satnogs.org/projects/satnogs-network/en/latest/api.html"
 MAX_BYTES = 2 * 1024 * 1024
 MAX_PAGE = 10000
@@ -75,7 +76,7 @@ def normalize_station(record, fetched_at):
         "observations", "client_version", "target_utilization"
     ) if k in record}
     metadata.update(reported_altitude_m=altitude, reported_altitude_datum="unknown",
-                    data_licence=LICENCE, licence_source=LICENCE_SOURCE,
+                    data_licence=LICENCE, licence_source=LICENCE_SOURCE, licence_url=LICENCE_URL,
                     attribution="SatNOGS Network / contributing station operators",
                     transformations="numeric normalization; longitude canonicalization; reported altitude used as approximate geometric height")
     status = record.get("status")
