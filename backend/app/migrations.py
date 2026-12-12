@@ -299,80 +299,7 @@ BEGIN
             (origin='custom' AND provider IS NULL AND provider_station_id IS NULL
              AND source_fetched_at IS NULL AND source_metadata='{}'::jsonb)
             OR
-            (origin='provider' AND provider IS NOT NULL AND provider ~ '^[a-z][a-z0-9_-]{0,63}
-CREATE TABLE IF NOT EXISTS contact_products (
-    run_id UUID NOT NULL REFERENCES propagation_runs(id) ON DELETE CASCADE,
-    station_id BIGINT NOT NULL REFERENCES ground_stations(id) ON DELETE CASCADE,
-    geometry_key TEXT NOT NULL CHECK (char_length(geometry_key) = 64),
-    algorithm_version TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('running','ready','error')),
-    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
-    coverage JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(coverage) = 'array'),
-    windows JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(windows) = 'array'),
-    sample_count INTEGER NOT NULL DEFAULT 0 CHECK (sample_count >= 0),
-    started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    completed_at TIMESTAMPTZ,
-    retry_at TIMESTAMPTZ,
-    error TEXT,
-    PRIMARY KEY (run_id, station_id, geometry_key, algorithm_version),
-    CHECK (status <> 'ready' OR completed_at IS NOT NULL)
-);
-CREATE INDEX IF NOT EXISTS ix_contact_products_station ON contact_products(station_id,run_id);
-CREATE INDEX IF NOT EXISTS ix_contact_products_cleanup ON contact_products(updated_at);
-"""
-
-
-def migrate_schema() -> bool:
-    """Apply legacy conversion and additive worker/application schema updates.
-
-    Returns True only when the pre-#12 TLE schema was converted.
-    """
-    with connect() as connection:
-        connection.execute("SELECT pg_advisory_xact_lock(%s)", (MIGRATION_LOCK_ID,))
-        state = connection.execute(
-            """
-            SELECT
-                to_regclass('public.tle_sets') IS NOT NULL AS has_legacy_tle,
-                to_regclass('public.orbital_element_sets') IS NOT NULL AS has_element_sets
-            """
-        ).fetchone()
-        migrated_legacy = bool(state["has_legacy_tle"] and not state["has_element_sets"])
-        if migrated_legacy:
-            connection.execute(LEGACY_TO_ELEMENT_SET_SQL)
-        connection.execute(CURRENT_SCHEMA_SQL)
-        connection.execute(GROUND_STATIONS_SQL)
-        # Existing GS-01/02 records had no configured range; preserve the
-        # GS-03 legacy migration default if upgrading directly from that schema.
-        connection.execute("ALTER TABLE ground_stations ADD COLUMN IF NOT EXISTS max_range_km BIGINT DEFAULT 1000")
-        connection.execute("ALTER TABLE ground_stations ALTER COLUMN max_range_km DROP NOT NULL, ALTER COLUMN max_range_km DROP DEFAULT")
-        connection.execute("""DO $migration$
-BEGIN
-    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='ground_stations'::regclass
-               AND conname='ground_stations_max_range_km_check' AND
-               pg_get_constraintdef(oid) NOT LIKE '%9007199254740991%') THEN
-        ALTER TABLE ground_stations DROP CONSTRAINT ground_stations_max_range_km_check;
-    END IF;
-    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public'
-               AND table_name='ground_stations' AND column_name='max_range_km' AND data_type<>'bigint') THEN
-        ALTER TABLE ground_stations ALTER COLUMN max_range_km TYPE BIGINT;
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='ground_stations'::regclass
-                   AND conname='ground_stations_max_range_km_check') THEN
-        ALTER TABLE ground_stations ADD CONSTRAINT ground_stations_max_range_km_check
-            CHECK (max_range_km > 0 AND max_range_km <= 9007199254740991);
-    END IF;
-END; $migration$""")
-        connection.execute(GROUND_STATION_CATALOGUE_SQL)
-        connection.execute(CONTACT_PRODUCTS_SQL)
-        connection.commit()
-        return migrated_legacy
-
-
-def migrate_legacy_schema() -> bool:
-    """Backward-compatible migration entry point used by existing tests/tools."""
-    return migrate_schema()
-
+            (origin='provider' AND provider IS NOT NULL AND provider ~ '^[a-z][a-z0-9_-]{0,63}$'
              AND provider_station_id IS NOT NULL AND char_length(btrim(provider_station_id)) BETWEEN 1 AND 256
              AND source_fetched_at IS NOT NULL AND source_metadata <> '{}'::jsonb)
         ));
@@ -448,6 +375,7 @@ BEGIN
             CHECK (max_range_km > 0 AND max_range_km <= 9007199254740991);
     END IF;
 END; $migration$""")
+        connection.execute(GROUND_STATION_CATALOGUE_SQL)
         connection.execute(CONTACT_PRODUCTS_SQL)
         connection.commit()
         return migrated_legacy
