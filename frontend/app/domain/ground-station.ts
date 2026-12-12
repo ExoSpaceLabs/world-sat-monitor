@@ -10,7 +10,7 @@ export type GroundStationInput = {
 // Sites remains custom-only; absent origin on legacy responses means custom.
 export type StationSourceMetadata = {
   source_url?: string; source_version?: string|null; operator?: string|null; network?: string|null;
-  operational_status?: string|null; altitude_datum?: string|null; reported_min_elevation_deg?: number|null;
+  operational_status?: string|null; altitude_datum?: string|null; altitude_policy?: string; reported_min_elevation_deg?: number|null;
   reported_max_range_km?: number|null; elevation_policy?: string; range_policy?: string;
 };
 export type GroundStation = GroundStationInput & {max_range_km:number|null; id: number; created_at: string; updated_at: string;

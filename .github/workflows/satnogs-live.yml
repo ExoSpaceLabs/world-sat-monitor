@@ -1,0 +1,53 @@
+name: SatNOGS live qualification
+
+# The initial adapter PR gets one explicit push-triggered smoke campaign.
+# Normal develop/main pushes and ordinary PRs never contact the live provider.
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/ground-station-satnogs]
+    paths:
+      - ".github/workflows/satnogs-live.yml"
+      - "backend/tools/smoke_satnogs_catalogue.py"
+      - "backend/app/satnogs_catalogue.py"
+      - "backend/app/ground_station_catalogue*.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: satnogs-live
+  cancel-in-progress: false
+
+jobs:
+  live:
+    name: Live SatNOGS catalogue and isolated registry
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_DB: worldsat
+          POSTGRES_USER: worldsat
+          POSTGRES_PASSWORD: worldsat
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U worldsat -d worldsat"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install backend and API test client
+        run: python -m pip install -r backend/requirements.txt "httpx>=0.27,<1"
+      - name: Qualify real discovery and import (no remote writes)
+        env:
+          PYTHONPATH: backend
+          DATABASE_URL: postgresql://worldsat:worldsat@localhost:5432/worldsat
+          WORLDSAT_LIVE_CATALOGUE: "1"
+        run: python -u backend/tools/smoke_satnogs_catalogue.py
