@@ -3,6 +3,8 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from .db import connect
+from .ground_station_catalogue_cache import cached_status, search_cached, resolve_cached
+from .ground_station_catalogue_sync import request_refresh, PROVIDERS
 from .ground_station_catalogue_store import upsert_catalogue_station
 from .ground_station_catalogue import CatalogueUnavailable, InvalidCatalogueQuery
 from .satnogs_catalogue import SatnogsCatalogue, LICENCE, LICENCE_SOURCE
@@ -42,11 +44,34 @@ def list_providers():
 
 @router.get("/{provider}/search")
 def search(provider: str, q: str = Query(default="",max_length=128),
-           cursor: str | None = Query(default=None,max_length=32),
+           cursor: str | None = Query(default=None,max_length=64),
            limit: int = Query(default=25,ge=1,le=100)):
-    page = _call(_provider(provider).search,q,cursor=cursor,limit=limit)
-    return {"stations":[_preview(s) for s in page.stations],
-            "next_cursor":page.next_cursor,"rejected_count":page.rejected_count}
+    _provider(provider)
+    with connect() as connection:
+        stations, next_cursor, rejected = _call(search_cached,connection,provider,q,cursor,limit)
+    return {"stations":[_preview(s) for s in stations],
+            "next_cursor":next_cursor,"rejected_count":rejected}
+
+
+@router.get("/status")
+def catalogue_status():
+    with connect() as connection:
+        return {"providers":[cached_status(connection,p) for p in PROVIDERS]}
+
+
+@router.post("/refresh",status_code=202)
+def refresh_all():
+    with connect() as connection:
+        request_refresh(connection,PROVIDERS)
+    return {"requested":list(PROVIDERS)}
+
+
+@router.post("/{provider}/refresh",status_code=202)
+def refresh_provider(provider: str):
+    _provider(provider)
+    with connect() as connection:
+        request_refresh(connection,[provider])
+    return {"requested":[provider]}
 
 
 class ImportSelection(BaseModel):
@@ -58,7 +83,11 @@ class ImportSelection(BaseModel):
 @router.post("/{provider}/import")
 def import_station(provider: str, value: ImportSelection):
     # No user-supplied definition or URL is ever persisted.
-    station = _call(_provider(provider).resolve,value.provider_station_id)
+    _provider(provider)
+    with connect() as connection:
+        if cached_status(connection,provider)["generation"] is None:
+            raise HTTPException(503,"catalogue not synchronized; request refresh")
+        station = resolve_cached(connection,provider,value.provider_station_id)
     if station is None:
         raise HTTPException(404,"provider station not found")
     if station.provider != provider or station.provider_station_id != value.provider_station_id:
