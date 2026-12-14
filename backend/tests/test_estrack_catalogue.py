@@ -25,6 +25,7 @@ class EstrackCatalogueTests(unittest.TestCase):
 
     def test_core_search_identity_and_pages(self):
         c=EstrackCatalogue(self.path)
+        self.assertEqual(len(c.search("").stations),9)
         self.assertEqual(len(c.search("ESTRACK").stations),9)
         self.assertEqual(len(c.search("Kiruna").stations),2)
         self.assertEqual(len(c.search("New Norcia").stations),3)
