@@ -545,6 +545,131 @@ class BrowserSmokeTests(unittest.TestCase):
         finally:
             self.context.request.delete(BASE_URL + f"/api/v1/ground-stations/{station['id']}")
 
+    def test_ui_020_catalogue_import_and_source_ownership_ui(self):
+        """Deterministic UI contract fixture; real provider/SQL separately qualified."""
+        if TARGET == "sites":
+            self._open()
+            panel=self._gs_manager()
+            panel.get_by_role("button",name="CATALOGUE",exact=True).click()
+            expect(panel.get_by_role("status")).to_contain_text("not available in the Sites runtime")
+            panel.get_by_role("button",name="MANAGED",exact=True).click()
+            expect(panel.get_by_role("button",name="ADD STATION",exact=True)).to_be_visible()
+            return
+        from urllib.parse import parse_qs
+        from copy import deepcopy
+        name="QA Catalogue Station"
+        source={"network":"SatNOGS","operational_status":"Online","altitude_policy":"reported_height_approximation",
+                "altitude_datum":"UNKNOWN","reported_min_elevation_deg":None,"reported_max_range_km":None,
+                "source_url":"https://network.satnogs.org/api/stations/39/",
+                "provider_metadata":{"attribution":"SatNOGS Network / contributing station operators",
+                    "data_licence":"CC BY-SA","licence_url":"https://creativecommons.org/licenses/by-sa/4.0/",
+                    "transformations":"reported altitude approximation","antenna":[{"band":"UHF"}]}}
+        fixture={"provider":"satnogs","provider_station_id":"39","name":name,"latitude_deg":12,
+                 "longitude_deg":20,"altitude_m":42,"altitude_policy":"reported_height_approximation",
+                 "min_elevation_deg":None,"max_range_km":None,"source_metadata":source,
+                 "fetched_at":"2026-01-01T00:00:00Z","importable":True}
+        other={**fixture,"provider_station_id":"40","name":"QA Missing Height","altitude_m":None,"importable":False}
+        state={"station":None,"failed":False}
+        imports=[]
+        station_id=900000001
+        catalogue="/api/v1/ground-station-catalogue"
+        registry="/api/v1/ground-stations"
+        def catalogue_route(route):
+            parsed=urlsplit(route.request.url)
+            if parsed.path.endswith("/providers"):
+                route.fulfill(json={"providers":[{"name":"satnogs","label":"SatNOGS Network",
+                    "licence":"CC BY-SA","licence_source":"https://docs.satnogs.org/","bulk_import":False}]})
+            elif parsed.path.endswith("/search"):
+                q=parse_qs(parsed.query)
+                if q.get("q")==["outage"] and not state["failed"]:
+                    state["failed"]=True
+                    route.fulfill(status=503,json={"detail":"SatNOGS temporarily unavailable"})
+                elif q.get("q")==["outage"]:
+                    route.fulfill(json={"stations":[],"next_cursor":None,"rejected_count":0})
+                elif q.get("cursor")==["1:1"]:
+                    route.fulfill(json={"stations":[fixture,other],"next_cursor":None,"rejected_count":1})
+                else:
+                    route.fulfill(json={"stations":[fixture],"next_cursor":"1:1","rejected_count":0})
+            elif parsed.path.endswith("/import"):
+                value=route.request.post_data_json
+                imports.append(value)
+                assert value=={"provider_station_id":"39","accept_approximate_height":True}
+                state["station"]={**fixture,"id":station_id,"origin":"provider","enabled":False,
+                    "min_elevation_deg":0,"created_at":fixture["fetched_at"],"updated_at":fixture["fetched_at"],
+                    "source_fetched_at":fixture["fetched_at"]}
+                route.fulfill(json=state["station"])
+            else:
+                raise AssertionError("Unexpected catalogue request "+parsed.path)
+        def registry_route(route):
+            path=urlsplit(route.request.url).path
+            if path==registry and route.request.method=="GET":
+                # Keep the actual Compose registry for unrelated records.
+                response=route.fetch()
+                data=response.json()
+                if state["station"] is not None:
+                    data["ground_stations"].append(deepcopy(state["station"]))
+                route.fulfill(response=response,json=data)
+            elif path==f"{registry}/{station_id}/enabled" and route.request.method=="PATCH":
+                value=route.request.post_data_json
+                assert set(value)=={"enabled"}
+                state["station"]["enabled"]=value["enabled"]
+                route.fulfill(json=state["station"])
+            elif path==f"{registry}/{station_id}" and route.request.method=="DELETE":
+                state["station"]=None
+                route.fulfill(status=204,body="")
+            else:
+                route.continue_()
+        self.expected_api_errors.add(("GET",catalogue+"/satnogs/search",503))
+        self.context.route(re.compile(re.escape(BASE_URL+catalogue)+r"/.*"),catalogue_route)
+        self.context.route(re.compile(re.escape(BASE_URL+registry)+r"(?:/.*)?$"),registry_route)
+        self._open()
+        panel=self._gs_manager()
+        panel.get_by_role("button",name="CATALOGUE",exact=True).click()
+        search=panel.get_by_label("Station name or ID",exact=True)
+        expect(search).to_be_visible()
+        search.fill("outage")
+        panel.get_by_role("button",name="SEARCH",exact=True).click()
+        expect(panel.get_by_role("alert")).to_contain_text("temporarily unavailable")
+        panel.get_by_role("button",name="SEARCH",exact=True).click()
+        expect(panel.get_by_text("No matching stations.",exact=True)).to_be_visible()
+        search.fill("QA")
+        panel.get_by_role("button",name="SEARCH",exact=True).click()
+        expect(panel.get_by_role("button",name="Preview "+name)).to_be_visible()
+        panel.get_by_role("button",name="MORE RESULTS").click()
+        expect(panel.get_by_role("button",name="Preview "+name)).to_have_count(1)
+        expect(panel.get_by_text("1 source records could not be used.")).to_be_visible()
+        panel.get_by_role("button",name="Preview QA Missing Height").click()
+        expect(panel.get_by_role("button",name="IMPORT STATION",exact=True)).to_be_disabled()
+        panel.get_by_role("button",name="Preview "+name).click()
+        preview=panel.get_by_role("region",name="Station preview")
+        expect(preview).to_contain_text("Not specified (0° geometric fallback)")
+        expect(preview).to_contain_text("Not specified (no geometric range constraint)")
+        expect(preview.get_by_role("link",name="CC BY-SA")).to_have_attribute("href",source["provider_metadata"]["licence_url"])
+        expect(preview.get_by_role("button",name="IMPORT STATION",exact=True)).to_be_disabled()
+        preview.get_by_label("Accept approximate geometric height (source datum unknown)").check()
+        self.page.screenshot(path=str(ARTIFACTS/"catalogue-preview.png"))
+        preview.get_by_role("button",name="IMPORT STATION",exact=True).click()
+        expect(panel.get_by_text(name+" imported. Disabled until explicitly enabled in Managed.")).to_be_visible()
+        self.assertEqual(len(imports),1)
+        panel.get_by_role("button",name="Preview "+name).click()
+        expect(panel.get_by_role("button",name="ALREADY IMPORTED")).to_be_disabled()
+        panel.get_by_role("button",name="MANAGED",exact=True).click()
+        expect(panel.get_by_role("button",name="Edit "+name)).to_have_count(0)
+        expect(panel.get_by_role("button",name="Enable "+name,exact=True)).to_be_visible()
+        entry=panel.locator(".gs-entry").filter(has_text=name)
+        entry.get_by_text("Source details",exact=True).click()
+        expect(entry.get_by_role("link",name="CC BY-SA")).to_be_visible()
+        panel.get_by_role("button",name="Enable "+name,exact=True).click()
+        expect(panel.get_by_role("button",name="Disable "+name,exact=True)).to_be_visible()
+        self.assertTrue(state["station"]["enabled"])
+        panel.get_by_role("button",name="Disable "+name,exact=True).click()
+        expect(panel.get_by_role("button",name="Enable "+name,exact=True)).to_be_visible()
+        panel.get_by_role("button",name="Delete "+name,exact=True).click()
+        panel.get_by_role("button",name="Confirm delete "+name,exact=True).click()
+        expect(panel.get_by_role("button",name="Enable "+name,exact=True)).to_have_count(0)
+        self.assertIsNone(state["station"])
+        expect(panel.get_by_role("button",name="ADD STATION",exact=True)).to_be_visible()
+
     def test_ui_014_ground_station_cones_render_and_persist(self):
         self._open()
         self._settings("ORBITAL").get_by_role("button",name="ORBIT",exact=True).click()

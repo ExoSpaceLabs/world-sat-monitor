@@ -2,6 +2,8 @@
 import {useEffect,useRef,useState,type FormEvent} from "react";
 import {isProviderStation,type GroundStation,type GroundStationInput} from "../../domain/ground-station";
 import {deleteGroundStation,saveGroundStation,setGroundStationEnabled} from "../../services/ground-stations-api";
+import {GroundStationCatalogue} from "./GroundStationCatalogue";
+import {CatalogueSourceDetails} from "./CatalogueSourceDetails";
 
 type Draft={name:string;latitude_deg:string;longitude_deg:string;altitude_m:string;min_elevation_deg:string;max_range_km:string;unlimited:boolean;enabled:boolean};
 const emptyDraft=():Draft=>({name:"",latitude_deg:"",longitude_deg:"",altitude_m:"0",min_elevation_deg:"10",max_range_km:"1000",unlimited:true,enabled:true});
@@ -9,6 +11,8 @@ const fields=[["latitude_deg","Latitude (°)",-90,90],["longitude_deg","Longitud
 type Props={stations:GroundStation[];onElevationPreview:(value:{id:number;elevation:number;range:number|null}|null)=>void;loaded:boolean;loadError:string|null;onSaved:(station:GroundStation)=>void;onDeleted:(id:number)=>void;onRefresh:()=>void};
 export function GroundStationPanel({stations,onElevationPreview,loaded,loadError,onSaved,onDeleted,onRefresh}:Props){
   const formRef=useRef<HTMLFormElement>(null);
+  const [tab,setTab]=useState<"managed"|"catalogue">("managed");
+  const [importBusy,setImportBusy]=useState(false);
   const [draft,setDraft]=useState<Draft>(emptyDraft);
   const [editing,setEditing]=useState<number|undefined>(undefined);
   const [busy,setBusy]=useState(false);
@@ -44,6 +48,8 @@ export function GroundStationPanel({stations,onElevationPreview,loaded,loadError
   const changeRange=(value:string)=>{setDraft(current=>({...current,max_range_km:value}));if(editing!==undefined&&validRange(value))onElevationPreview({id:editing,elevation:Number(draft.min_elevation_deg),range:Number(value)});};
   const changeMode=(unlimited:boolean)=>{const value=validRange(draft.max_range_km)?draft.max_range_km:"1000";setDraft(current=>({...current,unlimited,max_range_km:value}));if(editing!==undefined)onElevationPreview({id:editing,elevation:Number(draft.min_elevation_deg),range:unlimited?null:Number(value)});};
   return <div className="ground-station-manager" role="region" aria-label="Ground station management">
+    <nav className="gs-manager-tabs" aria-label="Ground station manager views"><button type="button" aria-pressed={tab==="managed"} disabled={importBusy} onClick={()=>setTab("managed")}>MANAGED</button><button type="button" aria-pressed={tab==="catalogue"} disabled={busy||importBusy} onClick={()=>{reset();setTab("catalogue");}}>CATALOGUE</button></nav>
+    {tab==="catalogue"?<GroundStationCatalogue stations={stations} loaded={loaded} onSaved={onSaved} onImportBusy={setImportBusy}/>:<>
     {error&&<div className="sat-manager-error" role="alert">{error}</div>}
     <div className="sat-manager-divider">{editing===undefined?"MANUAL ENTRY":"EDIT STATION"}</div><section className="gs-manager-editor">
       <form className="gs-form" onSubmit={submit} ref={formRef}>
@@ -63,11 +69,11 @@ export function GroundStationPanel({stations,onElevationPreview,loaded,loadError
       {loadError&&<div role="alert">{loadError} <button type="button" onClick={onRefresh}>RETRY</button></div>}
       {!loaded&&!loadError&&<p>Loading stations…</p>}
       {loaded&&!stations.length&&<p className="gs-note">No stations configured.</p>}
-      {stations.map(s=><div className="gs-entry" key={s.id}><div><strong>{s.name}</strong><small>{s.latitude_deg.toFixed(3)}°, {s.longitude_deg.toFixed(3)}° · {s.enabled?"ENABLED":"DISABLED"}</small><small>MIN ELEVATION {isProviderStation(s)&&s.source_metadata?.reported_min_elevation_deg==null?"NOT SPECIFIED (0° GEOMETRIC)":`${s.min_elevation_deg}°`} · RANGE {s.max_range_km===null?(isProviderStation(s)?"NOT SPECIFIED":"UNLIMITED"):`${s.max_range_km.toLocaleString()} km`}</small>{isProviderStation(s)&&s.source_metadata?.altitude_policy==="reported_height_approximation"&&<small>HEIGHT {s.altitude_m} m · APPROXIMATE (SOURCE DATUM UNKNOWN)</small>}{isProviderStation(s)&&<small>{s.provider?.toUpperCase()} · {s.provider_station_id} · READ-ONLY{ s.source_metadata?.network?` · ${s.source_metadata.network}`:""}</small>}</div>
+      {stations.map(s=><div className="gs-entry" key={s.id}><div><strong>{s.name}</strong><small>{s.latitude_deg.toFixed(3)}°, {s.longitude_deg.toFixed(3)}° · {s.enabled?"ENABLED":"DISABLED"}</small><small>MIN ELEVATION {isProviderStation(s)&&s.source_metadata?.reported_min_elevation_deg==null?"NOT SPECIFIED (0° GEOMETRIC)":`${s.min_elevation_deg}°`} · RANGE {s.max_range_km===null?(isProviderStation(s)?"NOT SPECIFIED":"UNLIMITED"):`${s.max_range_km.toLocaleString()} km`}</small>{isProviderStation(s)&&s.source_metadata?.altitude_policy==="reported_height_approximation"&&<small>HEIGHT {s.altitude_m} m · APPROXIMATE (SOURCE DATUM UNKNOWN)</small>}{isProviderStation(s)&&<small>{s.provider?.toUpperCase()} · {s.provider_station_id} · READ-ONLY{ s.source_metadata?.network?` · ${s.source_metadata.network}`:""}</small>}{isProviderStation(s)&&<details className="gs-managed-source"><summary>Source details</summary><CatalogueSourceDetails source={s.source_metadata} fetchedAt={s.source_fetched_at}/></details>}</div>
         <button type="button" className={`gs-activation ${s.enabled?"is-enabled":""}`} disabled={busy} onClick={()=>void toggleStation(s)} aria-label={`${s.enabled?"Disable":"Enable"} ${s.name}`}>{s.enabled?"DISABLE":"ENABLE"}</button>
         {!isProviderStation(s)&&<button type="button" disabled={busy} onClick={()=>edit(s)} aria-label={`Edit ${s.name}`}>EDIT</button>}
         {confirmDelete===s.id?<><button type="button" disabled={busy} onClick={()=>void remove(s.id)} aria-label={`Confirm delete ${s.name}`}>CONFIRM</button><button type="button" onClick={()=>setConfirmDelete(null)}>CANCEL</button></>:<button type="button" disabled={busy} onClick={()=>setConfirmDelete(s.id)} aria-label={`Delete ${s.name}`}>DELETE</button>}
       </div>)}
-    </section>
+    </section></>}
   </div>;
 }

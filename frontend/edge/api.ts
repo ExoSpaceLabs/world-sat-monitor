@@ -393,6 +393,11 @@ async function handle(ctx: Context): Promise<Response> {
     {name:"celestrak",enabled:true,kind:"external",supports_single_fetch:true,supports_group_fetch:true,supports_catalog:true},
   ]});
 
+  // Explicit capability boundary: Sites remains custom-only for ground stations.
+  if (a === "ground-station-catalogue" && id === "providers" && action.length === 2 && method === "GET")
+    return response({providers:[],reason:"External ground station catalogues are not available in the Sites runtime."});
+  if (a === "ground-station-catalogue") return error(501,"External ground station catalogues are unavailable in the Sites runtime");
+
   // Explicit capability boundary: Sites has no qualified contact adapter yet.
   if (a === "contacts" && id === "capabilities" && method === "GET")
     return response({available:false,reason:"Contact visibility is not yet available in the Sites runtime"});
