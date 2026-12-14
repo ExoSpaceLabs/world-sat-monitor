@@ -116,10 +116,10 @@ class SatnogsCatalogueTests(unittest.TestCase):
         station=normalize_station(RAW,NOW)
         with self.assertRaises(ValidationError):
             ImportSelection(provider_station_id="123",altitude_m=0)
-        with patch("app.ground_station_catalogue_api.providers",{"satnogs":unittest.mock.Mock(resolve=unittest.mock.Mock(return_value=station))}):
+        with patch("app.ground_station_catalogue_api.connect") as connect, patch("app.ground_station_catalogue_api.cached_status",return_value={"generation":"fixture"}), patch("app.ground_station_catalogue_api.resolve_cached",return_value=station):
             with self.assertRaises(HTTPException) as error:
                 import_station("satnogs",ImportSelection(provider_station_id="123"))
             self.assertEqual(error.exception.status_code,409)
-            with patch("app.ground_station_catalogue_api.connect") as connect, patch("app.ground_station_catalogue_api.upsert_catalogue_station",return_value={"enabled":False}) as upsert:
+            with patch("app.ground_station_catalogue_api.upsert_catalogue_station",return_value={"enabled":False}) as upsert:
                 self.assertEqual(import_station("satnogs",ImportSelection(provider_station_id="123",accept_approximate_height=True)),{"enabled":False})
                 upsert.assert_called_once_with(connect.return_value.__enter__.return_value,station)
