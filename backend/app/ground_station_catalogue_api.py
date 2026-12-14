@@ -41,7 +41,7 @@ def list_providers():
 
 
 @router.get("/{provider}/search")
-def search(provider: str, q: str = Query(min_length=1,max_length=128),
+def search(provider: str, q: str = Query(default="",max_length=128),
            cursor: str | None = Query(default=None,max_length=32),
            limit: int = Query(default=25,ge=1,le=100)):
     page = _call(_provider(provider).search,q,cursor=cursor,limit=limit)
