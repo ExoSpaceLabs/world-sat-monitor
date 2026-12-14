@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import threading
+from .ground_station_catalogue_sync import start_workers
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -83,7 +85,12 @@ async def lifespan(_: FastAPI):
     wait_for_database()
     migrate_legacy_schema()
     ensure_mock_data()
-    yield
+    stop = threading.Event()
+    start_workers(stop)
+    try:
+        yield
+    finally:
+        stop.set()
 
 
 app = FastAPI(
