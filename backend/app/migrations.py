@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from .db import connect
+from .ground_station_catalogue_cache import CACHE_SCHEMA_SQL
 
 
 MIGRATION_LOCK_ID = 94712014
@@ -376,6 +377,7 @@ BEGIN
     END IF;
 END; $migration$""")
         connection.execute(GROUND_STATION_CATALOGUE_SQL)
+        connection.execute(CACHE_SCHEMA_SQL)
         connection.execute(CONTACT_PRODUCTS_SQL)
         connection.commit()
         return migrated_legacy
