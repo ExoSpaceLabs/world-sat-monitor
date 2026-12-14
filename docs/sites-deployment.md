@@ -89,3 +89,5 @@ In ChatGPT **Work** with `@Sites`:
 
 Do not report the site published until Sites confirms deployment and supplies
 its actual public URL. A clean build does not establish runtime compatibility.
+
+Ground station catalogue discovery/import is not implemented in the Sites adapter. The shared UI's Catalogue view receives an explicit empty provider list and capability reason; custom station management remains supported. No live SatNOGS requests are made from Sites.
