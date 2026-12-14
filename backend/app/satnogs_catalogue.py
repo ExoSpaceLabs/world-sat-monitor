@@ -14,7 +14,10 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from pydantic import ValidationError
 
-from .ground_station_catalogue import CataloguePage, CatalogueStation, MAX_CATALOGUE_PAGE
+from .ground_station_catalogue import (
+    CataloguePage, CatalogueStation, MAX_CATALOGUE_PAGE,
+    CatalogueUnavailable, InvalidCatalogueQuery,
+)
 
 ROOT = "https://network.satnogs.org/api/stations/"
 LICENCE = "CC BY-SA"
@@ -26,14 +29,6 @@ MAX_ARRAY_RECORDS = 10000
 CACHE_SECONDS = 300
 CACHE_ENTRIES = 128
 MIN_REQUEST_INTERVAL = 1.0  # local policy; not a claimed SatNOGS rate limit
-
-
-class CatalogueUnavailable(RuntimeError):
-    pass
-
-
-class InvalidCatalogueQuery(ValueError):
-    pass
 
 
 class _NoRedirect(HTTPRedirectHandler):

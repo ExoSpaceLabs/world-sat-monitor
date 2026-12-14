@@ -4,10 +4,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .db import connect
 from .ground_station_catalogue_store import upsert_catalogue_station
-from .satnogs_catalogue import SatnogsCatalogue, CatalogueUnavailable, InvalidCatalogueQuery, LICENCE, LICENCE_SOURCE
+from .ground_station_catalogue import CatalogueUnavailable, InvalidCatalogueQuery
+from .satnogs_catalogue import SatnogsCatalogue, LICENCE, LICENCE_SOURCE
+from .estrack_catalogue import EstrackCatalogue, LICENCE as ESA_LICENCE, RULES_URL
 
 router = APIRouter(prefix="/api/v1/ground-station-catalogue", tags=["ground-station-catalogue"])
-providers = {"satnogs": SatnogsCatalogue()}
+providers = {"satnogs": SatnogsCatalogue(), "esa_estrack": EstrackCatalogue()}
 
 
 def _provider(name):
@@ -33,7 +35,9 @@ def _preview(station):
 @router.get("/providers")
 def list_providers():
     return {"providers":[{"name":"satnogs","label":"SatNOGS Network","licence":LICENCE,
-                          "licence_source":LICENCE_SOURCE,"bulk_import":False}]}
+                          "licence_source":LICENCE_SOURCE,"bulk_import":False},
+                         {"name":"esa_estrack","label":"ESA ESTRACK (versioned snapshot)",
+                          "licence":ESA_LICENCE,"licence_source":RULES_URL,"bulk_import":False}]}
 
 
 @router.get("/{provider}/search")
