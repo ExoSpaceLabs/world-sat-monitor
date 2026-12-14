@@ -18,7 +18,7 @@ class EstrackCatalogueTests(unittest.TestCase):
         for i,body in enumerate(CORE_ANTENNAS):
             lat,lon,height=float(i*3-10),float(i*5-20),float(100+i)
             xyz=station_ecef(StationGeometry(lat,lon,height,0,None))
-            records.append(dict(naif_id=body,latitude_deg=lat,longitude_deg=lon,altitude_m=height,itrf93_xyz_km=xyz))
+            records.append(dict(naif_id=body,latitude_deg=lat,longitude_deg=lon,altitude_m=height,source_xyz_km=xyz))
         self.snapshot=dict(kernel_version=VERSION,kernel_sha256="a"*64,frame_sha256="b"*64,
                            retrieved_at="2026-01-01T00:00:00Z",epoch_et=0.0,source_frame="ITRF93",antennas=records)
         self.path.write_text(json.dumps(self.snapshot))

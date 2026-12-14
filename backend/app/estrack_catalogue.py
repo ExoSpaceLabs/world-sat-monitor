@@ -46,7 +46,7 @@ class AntennaPosition(BaseModel):
     latitude_deg: float = Field(ge=-90, le=90, strict=True)
     longitude_deg: float = Field(ge=-180, le=180, strict=True)
     altitude_m: float = Field(ge=-1000, le=100000, strict=True)
-    itrf93_xyz_km: tuple[float, float, float]
+    source_xyz_km: tuple[float, float, float]
 
 
 class EstrackSnapshot(BaseModel):
@@ -71,7 +71,7 @@ class EstrackSnapshot(BaseModel):
         for record in records:
             xyz = station_ecef(StationGeometry(record.latitude_deg, record.longitude_deg,
                                                record.altitude_m, 0, None))
-            if math.dist(xyz, record.itrf93_xyz_km) > 0.000001:
+            if math.dist(xyz, record.source_xyz_km) > 0.000001:
                 raise ValueError("snapshot WGS84 ellipsoid conversion mismatch")
         return records
 
@@ -99,7 +99,7 @@ class EstrackCatalogue:
                 if len(raw) > MAX_SNAPSHOT_BYTES:
                     raise ValueError("snapshot exceeds size budget")
                 snapshot = EstrackSnapshot.model_validate_json(raw)
-                if snapshot.kernel_version != VERSION or snapshot.source_frame != "ITRF93" or snapshot.epoch_et != 0.0:
+                if snapshot.kernel_version != VERSION or snapshot.source_frame not in ("ITRF93","EARTH_FIXED") or snapshot.epoch_et != 0.0:
                     raise ValueError("unexpected snapshot kernel/frame/epoch")
                 stations = []
                 for record in snapshot.antennas:
@@ -112,13 +112,13 @@ class EstrackCatalogue:
                         network="ESTRACK", operational_status=None,
                         metadata={
                             "site":site, "aliases":aliases, "naif_body_code":record.naif_id,
-                            "source_frame":"ITRF93", "source_epoch_et_seconds":snapshot.epoch_et,
-                            "source_epoch":"J2000 (ET=0)", "source_xyz_km":list(record.itrf93_xyz_km),
+                            "source_frame":snapshot.source_frame, "frame_interpretation":"ITRF93 (identity mapping for EARTH_FIXED per FK)", "source_epoch_et_seconds":snapshot.epoch_et,
+                            "source_epoch":"J2000 (ET=0)", "source_xyz_km":list(record.source_xyz_km),
                             "kernel_sha256":snapshot.kernel_sha256, "frame_sha256":snapshot.frame_sha256,
                             "frame_source":FRAME_URL, "network_source":NETWORK_URL,
                             "data_licence":LICENCE, "licence_url":RULES_URL,
                             "attribution":"ESA SPICE Service / ESA ESTRACK; NASA/JPL NAIF SPICE archive",
-                            "transformations":"ITRF93 Cartesian position expressed using the WGS84 ellipsoid; no epoch/frame realization adjustment; static geometric approximation, not precise tracking or live status",
+                            "transformations":"Earth-fixed Cartesian position (EARTH_FIXED interpreted as ITRF93 where applicable) expressed using the WGS84 ellipsoid; no epoch/frame realization adjustment; static geometric approximation, not precise tracking or live status",
                             "source_kind":"versioned_offline_snapshot",
                         }))
                 self._stations = tuple(sorted(stations, key=lambda s: (s.name.casefold(),s.provider_station_id)))

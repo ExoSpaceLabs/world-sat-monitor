@@ -53,6 +53,7 @@ def main():
         raise ValueError("unexpected FK file type")
     fk=frame.decode("utf-8-sig")
     records=[]
+    frames=set()
     with TemporaryDirectory() as tmp:
         path=Path(tmp)/"estrack_v07.bsp"
         path.write_bytes(kernel)
@@ -67,11 +68,20 @@ def main():
                 target=int(body)
                 _,descriptor,_=spice.spksfs(target,EPOCH_ET,256)
                 target_id,center,ref_frame,kind,first,last,_,_=spice.spkuds(descriptor)
-                # Read only actual Earth-centered ITRF93 segments at J2000;
-                # no inertial transforms or extrapolation with missing kernels.
-                assert target_id==target and center==399 and ref_frame==13000
+                # The FK explicitly defines EARTH_FIXED as an alias that can
+                # be mapped to ITRF93 with identity rotation. Read native
+                # segment state directly; do not invoke an inertial transform.
+                frame_name=spice.frmnam(ref_frame)
+                print(f"Descriptor {body}: target={target_id} center={center} frame={ref_frame}/{frame_name} type={kind} coverage={first},{last}")
+                assert target_id==target and center==399
+                assert ref_frame in (13000,10081), f"unsupported source frame {frame_name}"
                 assert first<=EPOCH_ET<=last
-                state,_=spice.spkgeo(target,EPOCH_ET,"ITRF93",399)
+                if ref_frame==10081:
+                    assert "TKFRAME_EARTH_FIXED_RELATIVE = 'ITRF93'" in fk
+                    assert re.search(r"TKFRAME_EARTH_FIXED_MATRIX\s*=\s*\(\s*1\s+0\s+0\s+0\s+1\s+0\s+0\s+0\s+1\s*\)",fk)
+                frames.add(frame_name)
+                actual_frame,state,actual_center=spice.spkpvn(handle,descriptor,EPOCH_ET)
+                assert actual_frame==ref_frame and actual_center==center
                 xyz=[float(v) for v in state[:3]]
                 assert 6300<math.hypot(*xyz)<6500
                 lon,lat,height=spice.recgeo(xyz,WGS84_A_KM,WGS84_F)
@@ -83,14 +93,15 @@ def main():
                 expected_lat=90+float(match.group(2))
                 assert abs(lat-expected_lat)<0.02 and abs((lon-expected_lon+180)%360-180)<0.02, f"FK mismatch for {body}"
                 records.append(dict(naif_id=body,latitude_deg=lat,longitude_deg=lon,altitude_m=float(height)*1000,
-                                    itrf93_xyz_km=xyz))
-                print(f"{body} {name}: SPK type={kind} ITRF93 coverage={first},{last}; "
+                                    source_xyz_km=xyz))
+                print(f"{body} {name}: SPK type={kind} {frame_name} coverage={first},{last}; "
                       f"WGS84 ellipsoid lat={lat:.8f} lon={lon:.8f} h={height*1000:.3f}m; FK cross-check PASS")
         finally:
             spice.spkuef(handle)
+    assert len(frames)==1, "mixed source frames require explicit per-record provenance"
     snapshot=EstrackSnapshot(kernel_version=VERSION,kernel_sha256=sha256(kernel).hexdigest(),
         frame_sha256=sha256(frame).hexdigest(),retrieved_at=retrieved,epoch_et=EPOCH_ET,
-        source_frame="ITRF93",antennas=records)
+        source_frame=next(iter(frames)),antennas=records)
     SNAPSHOT.parent.mkdir(parents=True,exist_ok=True)
     SNAPSHOT.write_text(snapshot.model_dump_json(indent=2)+"\n",encoding="utf-8")
     print("ESTRACK_SNAPSHOT_BEGIN")
