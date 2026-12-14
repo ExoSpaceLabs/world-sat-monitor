@@ -68,11 +68,8 @@ class EstrackCatalogueTests(unittest.TestCase):
         with self.assertRaises(CatalogueUnavailable):
             EstrackCatalogue(self.path).search("ESA")
 
-    def test_shipped_snapshot_if_present(self):
-        # Before the source qualification job returns, the draft PR has no
-        # snapshot. Final acceptance must include the verified generated file.
-        if not SNAPSHOT.exists():
-            self.skipTest("awaiting independent source qualification snapshot")
+    def test_shipped_snapshot_required(self):
+        self.assertTrue(SNAPSHOT.is_file(), "verified ESTRACK snapshot must ship with the application")
         c=EstrackCatalogue()
         self.assertEqual(len(c.search("ESTRACK").stations),9)
         self.assertEqual(len(c.search("New Norcia").stations),3)
