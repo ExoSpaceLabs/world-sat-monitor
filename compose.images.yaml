@@ -30,6 +30,7 @@ services:
       DATABASE_URL: postgresql://worldsat:worldsat@db:5432/worldsat
       APP_SETTINGS_PATH: /data/settings.json
       MOCK_SEED_ENABLED: "true"
+      GS_CATALOGUE_AUTO_REFRESH: "${GS_CATALOGUE_AUTO_REFRESH:-true}"
       SPACETRACK_ENABLED: "${SPACETRACK_ENABLED:-false}"
     depends_on:
       db:
