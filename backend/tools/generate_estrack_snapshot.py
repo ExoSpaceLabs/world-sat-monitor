@@ -45,13 +45,20 @@ def main():
     kernel=download(SOURCE_URL)
     frame=download(FRAME_URL)
     retrieved=datetime.now(timezone.utc)
-    if not kernel.startswith(b"DAF/SPK") or not frame.startswith(b"KPL/FK"):
-        raise ValueError("unexpected kernel file type")
-    fk=frame.decode("ascii")
+    # Let CSPICE identify the binary: legacy SPKs can have NAIF/DAF
+    # rather than DAF/SPK identification words. Reject non-SPK payloads.
+    print(f"Source sizes: SPK={len(kernel)} FK={len(frame)}; "
+          f"headers={kernel[:12]!r}, {frame[:12]!r}")
+    if not frame.lstrip().startswith(b"KPL/FK"):
+        raise ValueError("unexpected FK file type")
+    fk=frame.decode("utf-8-sig")
     records=[]
     with TemporaryDirectory() as tmp:
         path=Path(tmp)/"estrack_v07.bsp"
         path.write_bytes(kernel)
+        architecture,kind=spice.getfat(str(path))
+        if (architecture,kind)!=("DAF","SPK"):
+            raise ValueError(f"unexpected SPK format {architecture}/{kind}")
         available=set(spice.spkobj(str(path)))
         assert set(map(int,CORE_ANTENNAS))<=available, "core antenna missing from SPK"
         handle=spice.spklef(str(path))
