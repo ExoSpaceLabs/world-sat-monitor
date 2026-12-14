@@ -57,6 +57,17 @@ class SatnogsCatalogueTests(unittest.TestCase):
             with patch.object(empty,"_fetch",return_value=[]):
                 self.assertEqual(empty.search("Fixture").stations,[])
 
+    def test_browse_without_query(self):
+        catalogue=SatnogsCatalogue()
+        records=[RAW,{**RAW,"id":124,"name":"Other station"}]
+        with patch.object(catalogue,"_fetch",return_value=records) as fetch:
+            first=catalogue.search("",limit=1)
+            second=catalogue.search("",cursor=first.next_cursor,limit=1)
+            self.assertEqual(first.stations[0].provider_station_id,"123")
+            self.assertEqual(second.stations[0].provider_station_id,"124")
+            self.assertIsNone(second.next_cursor)
+            fetch.assert_called_once_with(ROOT+"?page=1")
+
     def test_array_transport_preserves_next_header(self):
         import json
         from email.message import Message
