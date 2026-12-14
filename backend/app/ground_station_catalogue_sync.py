@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 import json
 import logging
+import re
 import threading
 import time
 from urllib.parse import urlsplit, parse_qs
@@ -46,6 +47,14 @@ def acquire_satnogs():
             while True:
                 if time.monotonic() >= deadline:
                     raise CatalogueUnavailable("catalogue acquisition deadline exceeded")
+                # urllib socket timeout is per operation, not a total deadline.
+                # Bound each body read by the remaining acquisition budget.
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise CatalogueUnavailable("catalogue acquisition deadline exceeded")
+                socket = getattr(getattr(response.fp, "raw", None), "_sock", None)
+                if socket is not None:
+                    socket.settimeout(remaining)
                 chunk = response.read1(min(65536, MAX_BYTES-used+1))
                 if not chunk:
                     break
@@ -57,11 +66,10 @@ def acquire_satnogs():
             links = response.headers.get_all("Link", [])
         if isinstance(payload, list):
             batch, next_link = payload, None
-            import re
             for header in links:
-                match = re.search(r'<([^>]+)>\s*;\s*rel="?next"?', header)
-                if match:
-                    next_link = match.group(1)
+                for match in re.finditer(r'<([^>]+)>\s*((?:;[^,]*)?)', header):
+                    if re.search(r';\s*rel\s*=\s*["\']?next["\']?(?:\s*;|\s*$)', match.group(2)):
+                        next_link = match.group(1)
         elif isinstance(payload, dict) and isinstance(payload.get("results"), list):
             batch, next_link = payload["results"], payload.get("next")
         else:
@@ -85,6 +93,8 @@ def acquire_satnogs():
             stations.append(normalize_station(raw, fetched))
         except (ValueError, TypeError):
             rejected += 1
+    if time.monotonic() >= deadline:
+        raise CatalogueUnavailable("catalogue acquisition deadline exceeded")
     return stations, rejected
 
 
