@@ -30,7 +30,6 @@ export function GroundStationPanel({stations,hiddenVolumeIds,onHiddenVolumeIds,o
   const currentPage=Math.min(page,pageCount-1);
   const visibleStations=filtered.slice(currentPage*pageSize,(currentPage+1)*pageSize);
   const hiddenVolumes=new Set(hiddenVolumeIds);
-  useEffect(()=>{setPage(p=>Math.min(p,pageCount-1));},[pageCount]);
   useEffect(()=>()=>onElevationPreview(null),[onElevationPreview]);
   const reset=()=>{onElevationPreview(null);setDraft(emptyDraft());setEditing(undefined);setError("");setConfirmDelete(null);};
   const edit=(s:GroundStation)=>{if(isProviderStation(s))return;onElevationPreview(null);setEditing(s.id);setDraft({name:s.name,latitude_deg:String(s.latitude_deg),longitude_deg:String(s.longitude_deg),altitude_m:String(s.altitude_m),min_elevation_deg:String(s.min_elevation_deg),max_range_km:String(s.max_range_km??1000),unlimited:s.max_range_km===null,enabled:s.enabled});setError("");setConfirmDelete(null);formRef.current?.scrollIntoView({block:"nearest"});};
