@@ -1,12 +1,15 @@
 """Server-resolved ground station catalogue reads and individual imports."""
+from typing import Literal
+from uuid import UUID
+import psycopg
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from .db import connect
 from .ground_station_catalogue_cache import cached_status, search_cached, resolve_cached
 from .ground_station_catalogue_sync import request_refresh, PROVIDERS
-from .ground_station_catalogue_store import upsert_catalogue_station
-from .ground_station_catalogue import CatalogueUnavailable, InvalidCatalogueQuery
+from .ground_station_catalogue_store import upsert_catalogue_station, insert_catalogue_station
+from .ground_station_catalogue import CatalogueStation, CatalogueUnavailable, InvalidCatalogueQuery
 from .satnogs_catalogue import SatnogsCatalogue, LICENCE, LICENCE_SOURCE
 from .estrack_catalogue import EstrackCatalogue, LICENCE as ESA_LICENCE, RULES_URL
 
@@ -37,9 +40,9 @@ def _preview(station):
 @router.get("/providers")
 def list_providers():
     return {"providers":[{"name":"satnogs","label":"SatNOGS Network","licence":LICENCE,
-                          "licence_source":LICENCE_SOURCE,"bulk_import":False},
+                          "licence_source":LICENCE_SOURCE,"bulk_import":True},
                          {"name":"esa_estrack","label":"ESA ESTRACK (versioned snapshot)",
-                          "licence":ESA_LICENCE,"licence_source":RULES_URL,"bulk_import":False}]}
+                          "licence":ESA_LICENCE,"licence_source":RULES_URL,"bulk_import":True}]}
 
 
 @router.get("/{provider}/search")
@@ -98,3 +101,88 @@ def import_station(provider: str, value: ImportSelection):
         raise HTTPException(409,"explicit acceptance of approximate geometric height required")
     with connect() as connection:
         return upsert_catalogue_station(connection,station)
+
+
+MAX_BULK = 20000
+
+
+class BulkIdentity(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    provider: Literal["satnogs","esa_estrack"]
+    provider_station_id: str = Field(min_length=1,max_length=256)
+
+
+class BulkSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    stations: list[BulkIdentity] = Field(min_length=1,max_length=MAX_BULK)
+    accept_approximate_height: bool = Field(default=False,strict=True)
+
+
+class BulkCatalogue(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    generation: UUID
+    confirm: Literal[True]
+    accept_approximate_height: bool = Field(default=False,strict=True)
+
+
+def _bulk_records(connection, identities, accept):
+    outcomes = []
+    for provider, external_id, definition in identities:
+        item = {"provider":provider,"provider_station_id":external_id}
+        if definition is None:
+            outcomes.append({**item,"status":"skipped","reason":"not_in_catalogue"})
+            continue
+        try:
+            station = CatalogueStation.model_validate(definition)
+            if station.provider != provider or station.provider_station_id != external_id:
+                raise ValueError("identity mismatch")
+            if not station.importable:
+                outcomes.append({**item,"status":"skipped","reason":"missing_height"})
+                continue
+            if station.altitude_policy == "reported_height_approximation" and not accept:
+                outcomes.append({**item,"status":"skipped","reason":"approximate_height_not_accepted"})
+                continue
+            # A savepoint isolates a failed registry insertion from other records.
+            with connection.transaction():
+                record = insert_catalogue_station(connection,station)
+            outcomes.append({**item,"status":"imported" if record else "skipped",
+                             "reason":None if record else "already_imported"})
+        except (ValueError,psycopg.Error):
+            outcomes.append({**item,"status":"failed","reason":"invalid_definition_or_registry_error"})
+    return {"total":len(outcomes),**{status:sum(o["status"]==status for o in outcomes)
+              for status in ("imported","skipped","failed")},"outcomes":outcomes}
+
+
+@router.post("/import-selected")
+def import_selected(value: BulkSelection):
+    keys = list(dict.fromkeys((s.provider,s.provider_station_id) for s in value.stations))
+    with connect() as connection:
+        # Fetch mixed-provider definitions under one database statement snapshot.
+        rows = connection.execute("""
+            SELECT k.provider,k.external_id,r.definition
+            FROM unnest(%s::text[],%s::text[]) WITH ORDINALITY AS k(provider,external_id,position)
+            LEFT JOIN gs_catalogue_records r USING(provider,external_id)
+            ORDER BY k.position
+            """, ([k[0] for k in keys],[k[1] for k in keys])).fetchall()
+        return _bulk_records(connection,[(r["provider"],r["external_id"],r["definition"]) for r in rows],
+                             value.accept_approximate_height)
+
+
+@router.post("/{provider}/import-all")
+def import_all(provider: str, value: BulkCatalogue):
+    _provider(provider)
+    with connect() as connection:
+        rows = connection.execute("""
+            SELECT s.generation,r.external_id,r.definition
+            FROM gs_catalogue_snapshots s
+            LEFT JOIN gs_catalogue_records r USING(provider)
+            WHERE s.provider=%s ORDER BY r.external_id
+            """, (provider,)).fetchall()
+        if not rows:
+            raise HTTPException(503,"catalogue not synchronized")
+        if rows[0]["generation"] != value.generation:
+            raise HTTPException(409,"catalogue changed; review and confirm again")
+        if len(rows)>MAX_BULK:
+            raise HTTPException(409,"catalogue exceeds bulk import budget")
+        return _bulk_records(connection,[(provider,r["external_id"],r["definition"]) for r in rows
+                                        if r["external_id"] is not None],value.accept_approximate_height)
