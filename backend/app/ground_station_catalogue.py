@@ -16,6 +16,14 @@ MAX_CATALOGUE_PAGE = 100
 MAX_SOURCE_METADATA_BYTES = 32768
 
 
+class CatalogueUnavailable(RuntimeError):
+    pass
+
+
+class InvalidCatalogueQuery(ValueError):
+    pass
+
+
 class CatalogueStation(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
     provider: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")
