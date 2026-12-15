@@ -157,8 +157,8 @@ class SatnogsCatalogue:
 
     def search(self, query, *, cursor=None, limit=MAX_CATALOGUE_PAGE):
         clean = query.strip()
-        if not clean or len(clean) > 128:
-            raise InvalidCatalogueQuery("search query must contain 1 to 128 characters")
+        if len(clean) > 128:
+            raise InvalidCatalogueQuery("search query must contain at most 128 characters")
         if type(limit) is not int or not 1 <= limit <= MAX_CATALOGUE_PAGE:
             raise InvalidCatalogueQuery("invalid result limit")
         # Cursor is page:offset, not a URL; retain unconsumed results if the
@@ -168,7 +168,7 @@ class SatnogsCatalogue:
         page, offset = map(int, cursor.split(":")) if cursor else (1, 0)
         if page > MAX_PAGE or offset >= MAX_ARRAY_RECORDS:
             raise InvalidCatalogueQuery("cursor exceeds local search budget")
-        selector = {"id": _positive_id(clean)} if clean.isdecimal() else {"name": clean}
+        selector = {"id": _positive_id(clean)} if clean.isdecimal() else ({"name": clean} if clean else {})
         payload, fetched = self._load(ROOT + "?" + urlencode({**selector, "page":page}))
         # Also accept direct arrays from a test transport or future adapters.
         if isinstance(payload, list):

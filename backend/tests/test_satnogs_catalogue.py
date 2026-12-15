@@ -57,6 +57,17 @@ class SatnogsCatalogueTests(unittest.TestCase):
             with patch.object(empty,"_fetch",return_value=[]):
                 self.assertEqual(empty.search("Fixture").stations,[])
 
+    def test_browse_without_query(self):
+        catalogue=SatnogsCatalogue()
+        records=[RAW,{**RAW,"id":124,"name":"Other station"}]
+        with patch.object(catalogue,"_fetch",return_value=records) as fetch:
+            first=catalogue.search("",limit=1)
+            second=catalogue.search("",cursor=first.next_cursor,limit=1)
+            self.assertEqual(first.stations[0].provider_station_id,"123")
+            self.assertEqual(second.stations[0].provider_station_id,"124")
+            self.assertIsNone(second.next_cursor)
+            fetch.assert_called_once_with(ROOT+"?page=1")
+
     def test_array_transport_preserves_next_header(self):
         import json
         from email.message import Message
@@ -105,10 +116,10 @@ class SatnogsCatalogueTests(unittest.TestCase):
         station=normalize_station(RAW,NOW)
         with self.assertRaises(ValidationError):
             ImportSelection(provider_station_id="123",altitude_m=0)
-        with patch("app.ground_station_catalogue_api.providers",{"satnogs":unittest.mock.Mock(resolve=unittest.mock.Mock(return_value=station))}):
+        with patch("app.ground_station_catalogue_api.connect") as connect, patch("app.ground_station_catalogue_api.cached_status",return_value={"generation":"fixture"}), patch("app.ground_station_catalogue_api.resolve_cached",return_value=station):
             with self.assertRaises(HTTPException) as error:
                 import_station("satnogs",ImportSelection(provider_station_id="123"))
             self.assertEqual(error.exception.status_code,409)
-            with patch("app.ground_station_catalogue_api.connect") as connect, patch("app.ground_station_catalogue_api.upsert_catalogue_station",return_value={"enabled":False}) as upsert:
+            with patch("app.ground_station_catalogue_api.upsert_catalogue_station",return_value={"enabled":False}) as upsert:
                 self.assertEqual(import_station("satnogs",ImportSelection(provider_station_id="123",accept_approximate_height=True)),{"enabled":False})
                 upsert.assert_called_once_with(connect.return_value.__enter__.return_value,station)

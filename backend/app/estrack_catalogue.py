@@ -128,7 +128,7 @@ class EstrackCatalogue:
 
     def search(self, query, *, cursor=None, limit=MAX_CATALOGUE_PAGE):
         clean = _fold(query.strip())
-        if not clean or len(clean)>128 or type(limit) is not int or not 1<=limit<=MAX_CATALOGUE_PAGE:
+        if len(clean)>128 or type(limit) is not int or not 1<=limit<=MAX_CATALOGUE_PAGE:
             raise InvalidCatalogueQuery("invalid ESA catalogue search")
         if cursor is not None and not re.fullmatch(r"[1-9][0-9]?",cursor):
             raise InvalidCatalogueQuery("invalid ESA catalogue cursor")

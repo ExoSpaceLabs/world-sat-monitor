@@ -150,6 +150,11 @@ jobs:
           PYTHONPATH: backend
           DATABASE_URL: postgresql://worldsat:worldsat@localhost:5432/worldsat
         run: python backend/tests/integration_ground_station_catalogue.py
+      - name: Verify catalogue synchronization and recovery
+        env:
+          PYTHONPATH: backend
+          DATABASE_URL: postgresql://worldsat:worldsat@localhost:5432/worldsat
+        run: python backend/tests/integration_catalogue_sync.py
 
   production-images:
     name: Build production images once
@@ -181,6 +186,7 @@ jobs:
     timeout-minutes: 25
     env:
       CELESTRAK_ENABLED: "false"
+      GS_CATALOGUE_AUTO_REFRESH: "false"
       PROVIDER_POLL_SECONDS: "1"
       PROVIDER_REFRESH_SECONDS: "1"
       PROPAGATOR_POLL_SECONDS: "1"
@@ -332,6 +338,7 @@ jobs:
         shard: [core, volumes, contacts]
     env:
       CELESTRAK_ENABLED: "false"
+      GS_CATALOGUE_AUTO_REFRESH: "false"
       SPACETRACK_ENABLED: "false"
       PROVIDER_POLL_SECONDS: "1"
       PROVIDER_REFRESH_SECONDS: "1"
