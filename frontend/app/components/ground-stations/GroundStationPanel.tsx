@@ -49,7 +49,7 @@ export function GroundStationPanel({stations,onElevationPreview,loaded,loadError
   const changeMode=(unlimited:boolean)=>{const value=validRange(draft.max_range_km)?draft.max_range_km:"1000";setDraft(current=>({...current,unlimited,max_range_km:value}));if(editing!==undefined)onElevationPreview({id:editing,elevation:Number(draft.min_elevation_deg),range:unlimited?null:Number(value)});};
   return <div className="ground-station-manager" role="region" aria-label="Ground station management">
     <nav className="gs-manager-tabs" aria-label="Ground station manager views"><button type="button" aria-pressed={tab==="managed"} disabled={importBusy} onClick={()=>setTab("managed")}>MANAGED</button><button type="button" aria-pressed={tab==="catalogue"} disabled={busy||importBusy} onClick={()=>{reset();setTab("catalogue");}}>CATALOGUE</button></nav>
-    {tab==="catalogue"?<GroundStationCatalogue stations={stations} loaded={loaded} onSaved={onSaved} onImportBusy={setImportBusy}/>:<>
+    {tab==="catalogue"?<GroundStationCatalogue stations={stations} loaded={loaded} onSaved={onSaved} onImportBusy={setImportBusy} onRefresh={onRefresh}/>:<>
     {error&&<div className="sat-manager-error" role="alert">{error}</div>}
     <div className="sat-manager-divider">{editing===undefined?"MANUAL ENTRY":"EDIT STATION"}</div><section className="gs-manager-editor">
       <form className="gs-form" onSubmit={submit} ref={formRef}>
