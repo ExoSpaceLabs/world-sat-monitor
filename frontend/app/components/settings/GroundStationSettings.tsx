@@ -1,4 +1,5 @@
 "use client";
+import {CatalogueSettings} from "./CatalogueSettings";
 import {selectShownStations,type GroundStation} from "../../domain/ground-station";
 import {MAX_RENDERED_CONES,selectConeStations,sectorExtent} from "../../domain/ground-station-cone";
 
@@ -25,6 +26,7 @@ export function GroundStationSettings({stations,visible,hiddenMarkerIds,onHidden
       <div className="gs-cone-choices">{stations.map(s=><div key={s.id} className="gs-display-choice"><strong>{s.name}{s.enabled?"":" (disabled)"}{sectorExtent(s,displayKm).closed?"":" · open"}</strong><label className="gs-toggle"><input type="checkbox" aria-label={`Show station ${s.name}`} checked={!hiddenMarkerIds.includes(s.id)} onChange={e=>onHiddenMarkerIds(e.target.checked?hiddenMarkerIds.filter(id=>id!==s.id):[...hiddenMarkerIds,s.id])}/> Show station</label><label className="gs-toggle"><input type="checkbox" aria-label={`Show volume for ${s.name}`} checked={!hiddenIds.includes(s.id)} onChange={e=>onHiddenIds(e.target.checked?hiddenIds.filter(id=>id!==s.id):[...hiddenIds,s.id])}/> Show volume</label></div>)}</div>
       <p className="gs-note">{visible&&cones&&!nadir?`${coneSelection.stations.length}/${coneSelection.total} cones · maximum ${MAX_RENDERED_CONES}. `:""}Elevation mask geometry, not an RF antenna beam. Range is configured per station, not verified RF capability. Contact lines show geometric eligibility, not verified communication.</p>
     </section>
+    <CatalogueSettings/>
     <button className="settings-reset" onClick={onReset}>RESET GROUND STATION SETTINGS</button>
   </div>;
 }
