@@ -41,3 +41,13 @@ export function catalogueStatus(signal?:AbortSignal){
 export function refreshCatalogues(provider?:string,signal?:AbortSignal){
   return request<{requested:string[]}>(provider?"/"+encodeURIComponent(provider)+"/refresh":"/refresh","POST",undefined,signal);
 }
+
+export type CatalogueIdentity={provider:string;provider_station_id:string};
+export type BulkOutcome=CatalogueIdentity&{status:"imported"|"skipped"|"failed";reason:string|null};
+export type BulkResult={total:number;imported:number;skipped:number;failed:number;outcomes:BulkOutcome[]};
+export function importSelected(stations:CatalogueIdentity[],accept:boolean){
+  return request<BulkResult>("/import-selected","POST",{stations,accept_approximate_height:accept});
+}
+export function importAll(provider:string,generation:string,accept:boolean){
+  return request<BulkResult>("/"+encodeURIComponent(provider)+"/import-all","POST",{generation,confirm:true,accept_approximate_height:accept});
+}
