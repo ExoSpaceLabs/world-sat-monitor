@@ -1,5 +1,5 @@
 "use client";
-import {useEffect,useRef,useState,type FormEvent} from "react";
+import {useEffect,useMemo,useRef,useState,type FormEvent} from "react";
 import {isProviderStation,type GroundStation,type GroundStationInput} from "../../domain/ground-station";
 import {deleteGroundStation,saveGroundStation,setGroundStationEnabled} from "../../services/ground-stations-api";
 import {GroundStationCatalogue} from "./GroundStationCatalogue";
@@ -8,8 +8,8 @@ import {CatalogueSourceDetails} from "./CatalogueSourceDetails";
 type Draft={name:string;latitude_deg:string;longitude_deg:string;altitude_m:string;min_elevation_deg:string;max_range_km:string;unlimited:boolean;enabled:boolean};
 const emptyDraft=():Draft=>({name:"",latitude_deg:"",longitude_deg:"",altitude_m:"0",min_elevation_deg:"10",max_range_km:"1000",unlimited:true,enabled:true});
 const fields=[["latitude_deg","Latitude (°)",-90,90],["longitude_deg","Longitude (°)",-180,180],["altitude_m","Ellipsoid height (m)",-1000,100000]] as const;
-type Props={stations:GroundStation[];onElevationPreview:(value:{id:number;elevation:number;range:number|null}|null)=>void;loaded:boolean;loadError:string|null;onSaved:(station:GroundStation)=>void;onDeleted:(id:number)=>void;onRefresh:()=>void};
-export function GroundStationPanel({stations,onElevationPreview,loaded,loadError,onSaved,onDeleted,onRefresh}:Props){
+type Props={stations:GroundStation[];hiddenVolumeIds:number[];onHiddenVolumeIds:(ids:number[])=>void;onElevationPreview:(value:{id:number;elevation:number;range:number|null}|null)=>void;loaded:boolean;loadError:string|null;onSaved:(station:GroundStation)=>void;onDeleted:(id:number)=>void;onRefresh:()=>void};
+export function GroundStationPanel({stations,hiddenVolumeIds,onHiddenVolumeIds,onElevationPreview,loaded,loadError,onSaved,onDeleted,onRefresh}:Props){
   const formRef=useRef<HTMLFormElement>(null);
   const [tab,setTab]=useState<"managed"|"catalogue">("managed");
   const [importBusy,setImportBusy]=useState(false);
@@ -18,6 +18,19 @@ export function GroundStationPanel({stations,onElevationPreview,loaded,loadError
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [confirmDelete,setConfirmDelete]=useState<number|null>(null);
+  const [query,setQuery]=useState("");
+  const [providerFilter,setProviderFilter]=useState("all");
+  const [activationFilter,setActivationFilter]=useState("all");
+  const [page,setPage]=useState(0);
+  const pageSize=25;
+  const stationProvider=(s:GroundStation)=>s.origin==="provider"?(s.provider??"unknown"):"custom";
+  const providerOptions=useMemo(()=>Array.from(new Set(stations.map(stationProvider))).sort(),[stations]);
+  const filtered=useMemo(()=>{const term=query.trim().toLowerCase();return stations.filter(s=>(providerFilter==="all"||stationProvider(s)===providerFilter)&&(activationFilter==="all"||s.enabled===(activationFilter==="enabled"))&&(!term||[s.name,String(s.id),s.provider_station_id??""].some(v=>v.toLowerCase().includes(term))));},[stations,query,providerFilter,activationFilter]);
+  const pageCount=Math.max(1,Math.ceil(filtered.length/pageSize));
+  const currentPage=Math.min(page,pageCount-1);
+  const visibleStations=filtered.slice(currentPage*pageSize,(currentPage+1)*pageSize);
+  const hiddenVolumes=new Set(hiddenVolumeIds);
+  useEffect(()=>{setPage(p=>Math.min(p,pageCount-1));},[pageCount]);
   useEffect(()=>()=>onElevationPreview(null),[onElevationPreview]);
   const reset=()=>{onElevationPreview(null);setDraft(emptyDraft());setEditing(undefined);setError("");setConfirmDelete(null);};
   const edit=(s:GroundStation)=>{if(isProviderStation(s))return;onElevationPreview(null);setEditing(s.id);setDraft({name:s.name,latitude_deg:String(s.latitude_deg),longitude_deg:String(s.longitude_deg),altitude_m:String(s.altitude_m),min_elevation_deg:String(s.min_elevation_deg),max_range_km:String(s.max_range_km??1000),unlimited:s.max_range_km===null,enabled:s.enabled});setError("");setConfirmDelete(null);formRef.current?.scrollIntoView({block:"nearest"});};
@@ -65,15 +78,17 @@ export function GroundStationPanel({stations,onElevationPreview,loaded,loadError
         {editing!==undefined&&<button type="button" disabled={busy} onClick={reset}>CANCEL EDIT</button>}
       </form>
     </section>
-    <div className="sat-manager-divider">GROUND STATIONS · {stations.length}</div><section className="gs-manager-list" aria-label="Registered ground stations">
+    <div className="sat-manager-divider">GROUND STATIONS · {stations.length}</div><div className="gs-managed-filters"><label>Search managed stations<input value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}} placeholder="Station name or ID"/></label><label>Managed provider<select value={providerFilter} onChange={e=>{setProviderFilter(e.target.value);setPage(0);}}><option value="all">All providers</option>{providerOptions.map(p=><option key={p} value={p}>{p==="custom"?"Custom":p==="esa_estrack"?"ESA ESTRACK":p==="satnogs"?"SatNOGS":p}</option>)}</select></label><label>Activation<select value={activationFilter} onChange={e=>{setActivationFilter(e.target.value);setPage(0);}}><option value="all">All states</option><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select></label></div><section className="gs-manager-list" aria-label="Registered ground stations">
       {loadError&&<div role="alert">{loadError} <button type="button" onClick={onRefresh}>RETRY</button></div>}
       {!loaded&&!loadError&&<p>Loading stations…</p>}
       {loaded&&!stations.length&&<p className="gs-note">No stations configured.</p>}
-      {stations.map(s=><div className="gs-entry" key={s.id}><div><strong>{s.name}</strong><small>{s.latitude_deg.toFixed(3)}°, {s.longitude_deg.toFixed(3)}° · {s.enabled?"ENABLED":"DISABLED"}</small><small>MIN ELEVATION {isProviderStation(s)&&s.source_metadata?.reported_min_elevation_deg==null?"NOT SPECIFIED (0° GEOMETRIC)":`${s.min_elevation_deg}°`} · RANGE {s.max_range_km===null?(isProviderStation(s)?"NOT SPECIFIED":"UNLIMITED"):`${s.max_range_km.toLocaleString()} km`}</small>{isProviderStation(s)&&s.source_metadata?.altitude_policy==="reported_height_approximation"&&<small>HEIGHT {s.altitude_m} m · APPROXIMATE (SOURCE DATUM UNKNOWN)</small>}{isProviderStation(s)&&<small>{s.provider?.toUpperCase()} · {s.provider_station_id} · READ-ONLY{ s.source_metadata?.network?` · ${s.source_metadata.network}`:""}</small>}{isProviderStation(s)&&<details className="gs-managed-source"><summary>Source details</summary><CatalogueSourceDetails source={s.source_metadata} fetchedAt={s.source_fetched_at}/></details>}</div>
+      {loaded&&stations.length>0&&!filtered.length&&<p className="gs-note">No matching managed stations.</p>}
+      {visibleStations.map(s=><div className="gs-entry" key={s.id}><div><strong>{s.name}</strong><small>{s.latitude_deg.toFixed(3)}°, {s.longitude_deg.toFixed(3)}° · {s.enabled?"ENABLED":"DISABLED"}</small><small>MIN ELEVATION {isProviderStation(s)&&s.source_metadata?.reported_min_elevation_deg==null?"NOT SPECIFIED (0° GEOMETRIC)":`${s.min_elevation_deg}°`} · RANGE {s.max_range_km===null?(isProviderStation(s)?"NOT SPECIFIED":"UNLIMITED"):`${s.max_range_km.toLocaleString()} km`}</small>{isProviderStation(s)&&s.source_metadata?.altitude_policy==="reported_height_approximation"&&<small>HEIGHT {s.altitude_m} m · APPROXIMATE (SOURCE DATUM UNKNOWN)</small>}{isProviderStation(s)&&<small>{s.provider?.toUpperCase()} · {s.provider_station_id} · READ-ONLY{ s.source_metadata?.network?` · ${s.source_metadata.network}`:""}</small>}{isProviderStation(s)&&<details className="gs-managed-source"><summary>Source details</summary><CatalogueSourceDetails source={s.source_metadata} fetchedAt={s.source_fetched_at}/></details>}</div>
         <button type="button" className={`gs-activation ${s.enabled?"is-enabled":""}`} disabled={busy} onClick={()=>void toggleStation(s)} aria-label={`${s.enabled?"Disable":"Enable"} ${s.name}`}>{s.enabled?"DISABLE":"ENABLE"}</button>
+        <label className="gs-toggle"><input type="checkbox" aria-label={`Show volume for ${s.name}`} checked={!hiddenVolumes.has(s.id)} onChange={e=>onHiddenVolumeIds(e.target.checked?hiddenVolumeIds.filter(id=>id!==s.id):[...hiddenVolumeIds,s.id])}/> Volume</label>
         {!isProviderStation(s)&&<button type="button" disabled={busy} onClick={()=>edit(s)} aria-label={`Edit ${s.name}`}>EDIT</button>}
         {confirmDelete===s.id?<><button type="button" disabled={busy} onClick={()=>void remove(s.id)} aria-label={`Confirm delete ${s.name}`}>CONFIRM</button><button type="button" onClick={()=>setConfirmDelete(null)}>CANCEL</button></>:<button type="button" disabled={busy} onClick={()=>setConfirmDelete(s.id)} aria-label={`Delete ${s.name}`}>DELETE</button>}
       </div>)}
-    </section></>}
+    </section><div className="gs-managed-pagination"><button type="button" disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}>PREVIOUS</button><span>{filtered.length?currentPage*pageSize+1:0}–{Math.min((currentPage+1)*pageSize,filtered.length)} / {filtered.length} · Page {currentPage+1}/{pageCount}</span><button type="button" disabled={currentPage+1>=pageCount} onClick={()=>setPage(currentPage+1)}>NEXT</button></div></>}
   </div>;
 }
