@@ -571,6 +571,7 @@ class BrowserSmokeTests(unittest.TestCase):
         other={**fixture,"provider_station_id":"40","name":"QA Missing Height","altitude_m":None,"importable":False}
         state={"station":None,"failed":False}
         imports=[]
+        refreshes=[]
         station_id=900000001
         catalogue="/api/v1/ground-station-catalogue"
         registry="/api/v1/ground-stations"
@@ -579,8 +580,13 @@ class BrowserSmokeTests(unittest.TestCase):
             if parsed.path.endswith("/providers"):
                 route.fulfill(json={"providers":[{"name":"satnogs","label":"SatNOGS Network",
                     "licence":"CC BY-SA","licence_source":"https://docs.satnogs.org/","bulk_import":False}]})
+            elif parsed.path.endswith("/status"):
+                route.fulfill(json={"providers":[{"provider":"satnogs","generation":"fixture","status":"ready","station_count":2,"rejected_count":1,"refreshed_at":"2026-01-01T00:00:00Z","stale":False,"last_error":None}]})
+            elif parsed.path.endswith("/refresh"):
+                refreshes.append(parsed.path)
+                route.fulfill(status=202,json={"requested":["satnogs"]})
             elif parsed.path.endswith("/search"):
-                q=parse_qs(parsed.query)
+                q=parse_qs(parsed.query,keep_blank_values=True)
                 if q.get("q")==["outage"] and not state["failed"]:
                     state["failed"]=True
                     route.fulfill(status=503,json={"detail":"SatNOGS temporarily unavailable"})
@@ -627,6 +633,10 @@ class BrowserSmokeTests(unittest.TestCase):
         panel.get_by_role("button",name="CATALOGUE",exact=True).click()
         search=panel.get_by_label("Station name or ID",exact=True)
         expect(search).to_be_visible()
+        panel.get_by_role("button",name="BROWSE CATALOGUE",exact=True).click()
+        expect(panel.get_by_role("checkbox",name="Select "+name,exact=True)).to_be_visible()
+        panel.get_by_role("checkbox",name="Select "+name,exact=True).check()
+        expect(panel.get_by_text("1 selected",exact=True)).to_be_visible()
         search.fill("outage")
         panel.get_by_role("button",name="SEARCH",exact=True).click()
         expect(panel.get_by_role("alert")).to_contain_text("temporarily unavailable")
@@ -637,6 +647,11 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(panel.get_by_role("button",name="Preview "+name)).to_be_visible()
         panel.get_by_role("button",name="MORE RESULTS").click()
         expect(panel.get_by_role("button",name="Preview "+name)).to_have_count(1)
+        expect(panel.get_by_role("checkbox",name="Select "+name,exact=True)).to_be_checked()
+        panel.get_by_role("checkbox",name="Select QA Missing Height",exact=True).check()
+        expect(panel.get_by_text("2 selected",exact=True)).to_be_visible()
+        panel.get_by_role("button",name="Remove selected QA Missing Height",exact=True).click()
+        expect(panel.get_by_text("1 selected",exact=True)).to_be_visible()
         expect(panel.get_by_text("1 source records could not be used.")).to_be_visible()
         panel.get_by_role("button",name="Preview QA Missing Height").click()
         expect(panel.get_by_role("button",name="IMPORT STATION",exact=True)).to_be_disabled()
@@ -669,6 +684,14 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(panel.get_by_role("button",name="Enable "+name,exact=True)).to_have_count(0)
         self.assertIsNone(state["station"])
         expect(panel.get_by_role("button",name="ADD STATION",exact=True)).to_be_visible()
+        settings=self._settings("GROUND STATIONS")
+        maintenance=settings.get_by_role("region",name="Ground station catalogue maintenance")
+        expect(maintenance.get_by_text("Stations: 2 · Rejected: 1",exact=True)).to_be_visible()
+        maintenance.get_by_role("button",name="Refresh SatNOGS Network",exact=True).click()
+        expect(maintenance.get_by_text("Refresh requested for 1 catalogue(s).")).to_be_visible()
+        maintenance.get_by_role("button",name="REFRESH ALL CATALOGUES",exact=True).click()
+        expect(maintenance.get_by_role("button",name="REFRESH ALL CATALOGUES",exact=True)).to_be_enabled()
+        self.assertEqual(refreshes,[catalogue+"/satnogs/refresh",catalogue+"/refresh"])
 
     def test_ui_014_ground_station_cones_render_and_persist(self):
         self._open()
