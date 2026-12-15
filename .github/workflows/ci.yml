@@ -155,6 +155,11 @@ jobs:
           PYTHONPATH: backend
           DATABASE_URL: postgresql://worldsat:worldsat@localhost:5432/worldsat
         run: python backend/tests/integration_catalogue_sync.py
+      - name: Verify mixed-provider bulk catalogue import
+        env:
+          PYTHONPATH: backend
+          DATABASE_URL: postgresql://worldsat:worldsat@localhost:5432/worldsat
+        run: python backend/tests/integration_catalogue_bulk.py
 
   production-images:
     name: Build production images once
