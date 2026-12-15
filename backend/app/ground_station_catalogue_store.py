@@ -35,3 +35,19 @@ def upsert_catalogue_station(connection, station: CatalogueStation) -> dict:
     if record is None:
         raise RuntimeError("catalogue station disappeared during import")
     return record
+
+
+def insert_catalogue_station(connection, station: CatalogueStation):
+    """Bulk import is insert-only, including on concurrent identity conflict."""
+    fields = station.registry_fields()
+    fields["source_metadata"] = Jsonb(station.provenance())
+    return connection.execute("""
+        INSERT INTO ground_stations
+          (origin,provider,provider_station_id,name,latitude_deg,longitude_deg,
+           altitude_m,min_elevation_deg,max_range_km,enabled,source_fetched_at,source_metadata)
+        VALUES ('provider',%(provider)s,%(provider_station_id)s,%(name)s,%(latitude_deg)s,
+                %(longitude_deg)s,%(altitude_m)s,%(min_elevation_deg)s,%(max_range_km)s,
+                FALSE,%(source_fetched_at)s,%(source_metadata)s)
+        ON CONFLICT (provider,provider_station_id) WHERE origin='provider' DO NOTHING
+        RETURNING id
+    """, fields).fetchone()
