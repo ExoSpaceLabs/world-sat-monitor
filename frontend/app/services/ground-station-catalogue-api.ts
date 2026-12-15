@@ -29,3 +29,15 @@ export function importCatalogueStation(provider:string,id:string,acceptApproxima
   return request<GroundStation>("/"+encodeURIComponent(provider)+"/import","POST",
     {provider_station_id:id,accept_approximate_height:acceptApproximateHeight});
 }
+
+export type CatalogueStatus={
+  provider:string;generation:string|null;refreshed_at:string|null;station_count:number|null;
+  rejected_count:number|null;status:"pending"|"running"|"ready"|"error";
+  requested_at:string|null;started_at:string|null;finished_at:string|null;last_error:string|null;stale:boolean;
+};
+export function catalogueStatus(signal?:AbortSignal){
+  return request<{providers:CatalogueStatus[]}>("/status","GET",undefined,signal);
+}
+export function refreshCatalogues(provider?:string,signal?:AbortSignal){
+  return request<{requested:string[]}>(provider?"/"+encodeURIComponent(provider)+"/refresh":"/refresh","POST",undefined,signal);
+}
