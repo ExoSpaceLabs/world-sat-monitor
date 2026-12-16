@@ -569,6 +569,10 @@ class BrowserSmokeTests(unittest.TestCase):
                  "min_elevation_deg":None,"max_range_km":None,"source_metadata":source,
                  "fetched_at":"2026-01-01T00:00:00Z","importable":True}
         other={**fixture,"provider_station_id":"40","name":"QA Missing Height","altitude_m":None,"importable":False}
+        esa=[{**fixture,"provider":"esa_estrack","provider_station_id":str(39+n),
+              "name":f"QA ESTRACK {n:02d}","altitude_policy":"normalized_wgs84"} for n in range(26)]
+        bulk_requests=[]
+        bulk_registry={}
         state={"station":None,"failed":False}
         imports=[]
         refreshes=[]
@@ -579,15 +583,19 @@ class BrowserSmokeTests(unittest.TestCase):
             parsed=urlsplit(route.request.url)
             if parsed.path.endswith("/providers"):
                 route.fulfill(json={"providers":[{"name":"satnogs","label":"SatNOGS Network",
-                    "licence":"CC BY-SA","licence_source":"https://docs.satnogs.org/","bulk_import":False}]})
+                    "licence":"CC BY-SA","licence_source":"https://docs.satnogs.org/","bulk_import":True},
+                    {"name":"esa_estrack","label":"ESA ESTRACK","licence":"ESA","licence_source":"https://esa.int/","bulk_import":True}]})
             elif parsed.path.endswith("/status"):
-                route.fulfill(json={"providers":[{"provider":"satnogs","generation":"fixture","status":"ready","station_count":2,"rejected_count":1,"refreshed_at":"2026-01-01T00:00:00Z","stale":False,"last_error":None}]})
+                route.fulfill(json={"providers":[{"provider":"satnogs","generation":"fixture","status":"ready","station_count":2,"rejected_count":1,"refreshed_at":"2026-01-01T00:00:00Z","stale":False,"last_error":None},
+                    {"provider":"esa_estrack","generation":"esa-fixture","status":"ready","station_count":26,"rejected_count":0,"refreshed_at":"2026-01-01T00:00:00Z","stale":False,"last_error":None}]})
             elif parsed.path.endswith("/refresh"):
                 refreshes.append(parsed.path)
                 route.fulfill(status=202,json={"requested":["satnogs"]})
             elif parsed.path.endswith("/search"):
                 q=parse_qs(parsed.query,keep_blank_values=True)
-                if q.get("q")==["outage"] and not state["failed"]:
+                if "/esa_estrack/" in parsed.path:
+                    route.fulfill(json={"stations":[esa[0]],"next_cursor":None,"rejected_count":0})
+                elif q.get("q")==["outage"] and not state["failed"]:
                     state["failed"]=True
                     route.fulfill(status=503,json={"detail":"SatNOGS temporarily unavailable"})
                 elif q.get("q")==["outage"]:
@@ -596,6 +604,23 @@ class BrowserSmokeTests(unittest.TestCase):
                     route.fulfill(json={"stations":[fixture,other],"next_cursor":None,"rejected_count":1})
                 else:
                     route.fulfill(json={"stations":[fixture],"next_cursor":"1:1","rejected_count":0})
+            elif parsed.path.endswith(("/import-selected","/import-all")):
+                value=route.request.post_data_json
+                bulk_requests.append((parsed.path,value))
+                records=[fixture,esa[0]] if parsed.path.endswith("/import-selected") else esa
+                outcomes=[]
+                for record in records:
+                    key=(record["provider"],record["provider_station_id"])
+                    existing=key in bulk_registry
+                    if not existing:
+                        bulk_registry[key]={**record,"id":station_id+1+len(bulk_registry),"origin":"provider",
+                           "enabled":False,"min_elevation_deg":0,"created_at":record["fetched_at"],
+                           "updated_at":record["fetched_at"],"source_fetched_at":record["fetched_at"]}
+                    outcomes.append({"provider":key[0],"provider_station_id":key[1],
+                        "status":"skipped" if existing else "imported","reason":"already_imported" if existing else None})
+                count=sum(o["status"]=="imported" for o in outcomes)
+                route.fulfill(json={"total":len(records),"imported":count,"skipped":len(records)-count,
+                    "failed":0,"outcomes":outcomes})
             elif parsed.path.endswith("/import"):
                 value=route.request.post_data_json
                 imports.append(value)
@@ -614,6 +639,7 @@ class BrowserSmokeTests(unittest.TestCase):
                 data=response.json()
                 if state["station"] is not None:
                     data["ground_stations"].append(deepcopy(state["station"]))
+                data["ground_stations"].extend(deepcopy(list(bulk_registry.values())))
                 route.fulfill(response=response,json=data)
             elif path==f"{registry}/{station_id}/enabled" and route.request.method=="PATCH":
                 value=route.request.post_data_json
@@ -684,6 +710,57 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(panel.get_by_role("button",name="Enable "+name,exact=True)).to_have_count(0)
         self.assertIsNone(state["station"])
         expect(panel.get_by_role("button",name="ADD STATION",exact=True)).to_be_visible()
+        # Select only loaded rows, even when the provider has additional pages.
+        panel.get_by_role("button",name="CATALOGUE",exact=True).click()
+        panel.get_by_role("button",name="BROWSE CATALOGUE",exact=True).click()
+        panel.get_by_role("button",name="SELECT ALL LISTED (1)",exact=True).click()
+        expect(panel.get_by_text("1 selected",exact=True)).to_be_visible()
+        panel.get_by_label("Catalogue provider",exact=True).select_option("esa_estrack")
+        panel.get_by_role("button",name="BROWSE CATALOGUE",exact=True).click()
+        panel.get_by_role("button",name="SELECT ALL LISTED (1)",exact=True).click()
+        expect(panel.get_by_text("2 selected",exact=True)).to_be_visible()
+        panel.get_by_role("button",name="PREVIEW SELECTED",exact=True).click()
+        previews=panel.get_by_label("Selected station previews",exact=True)
+        expect(previews).to_contain_text(name)
+        expect(previews).to_contain_text(esa[0]["name"])
+        panel.get_by_role("button",name="IMPORT SELECTED (2)",exact=True).click()
+        confirm=panel.get_by_role("region",name="Confirm bulk import")
+        expect(confirm).to_contain_text("2 definitions will be processed.")
+        confirm.get_by_role("button",name="CANCEL",exact=True).click()
+        self.assertEqual(bulk_requests,[])
+        panel.get_by_role("button",name="IMPORT SELECTED (2)",exact=True).click()
+        confirm.get_by_role("checkbox").check()
+        confirm.get_by_role("button",name="CONFIRM IMPORT",exact=True).click()
+        result=panel.get_by_role("region",name="Bulk import result")
+        expect(result).to_contain_text("2 imported · 0 skipped · 0 failed · 2 total")
+        self.assertEqual(bulk_requests[0],(catalogue+"/import-selected",{"stations":[
+            {"provider":"satnogs","provider_station_id":"39"},
+            {"provider":"esa_estrack","provider_station_id":"39"}],"accept_approximate_height":True}))
+        expect(panel.get_by_text("0 selected",exact=True)).to_be_visible()
+        # The complete provider snapshot is independent of the current search.
+        panel.get_by_label("Station name or ID",exact=True).fill(esa[0]["name"])
+        panel.get_by_role("button",name="SEARCH",exact=True).click()
+        expect(panel.get_by_role("checkbox",name="Select "+esa[0]["name"],exact=True)).to_be_visible()
+        panel.get_by_role("button",name="IMPORT ALL",exact=True).click()
+        expect(confirm).to_contain_text("26 definitions will be processed.")
+        confirm.get_by_role("button",name="CONFIRM IMPORT",exact=True).click()
+        expect(result).to_contain_text("25 imported · 1 skipped · 0 failed · 26 total")
+        self.assertEqual(bulk_requests[1],(catalogue+"/esa_estrack/import-all",
+            {"generation":"esa-fixture","confirm":True,"accept_approximate_height":False}))
+        panel.get_by_role("button",name="MANAGED",exact=True).click()
+        panel.get_by_label("Managed provider",exact=True).select_option("esa_estrack")
+        panel.get_by_label("Activation",exact=True).select_option("disabled")
+        listing=panel.get_by_role("region",name="Registered ground stations")
+        expect(listing.locator(".gs-entry")).to_have_count(25)
+        expect(panel.get_by_text("1–25 / 26 · Page 1/2",exact=True)).to_be_visible()
+        panel.get_by_role("button",name="NEXT",exact=True).click()
+        expect(listing.locator(".gs-entry")).to_have_count(1)
+        expect(listing.get_by_role("button",name="Enable "+esa[-1]["name"],exact=True)).to_be_visible()
+        panel.get_by_label("Search managed stations",exact=True).fill("QA ESTRACK 00")
+        expect(listing.locator(".gs-entry")).to_have_count(1)
+        expect(listing.get_by_role("button",name="Enable "+esa[0]["name"],exact=True)).to_be_visible()
+        panel.get_by_label("Activation",exact=True).select_option("enabled")
+        expect(listing.locator(".gs-entry")).to_have_count(0)
         settings=self._settings("GROUND STATIONS")
         maintenance=settings.get_by_role("region",name="Ground station catalogue maintenance")
         expect(maintenance.get_by_text("Stations: 2 · Rejected: 1",exact=True)).to_be_visible()
