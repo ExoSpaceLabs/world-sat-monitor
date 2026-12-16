@@ -46,3 +46,5 @@
 .gs-catalogue-settings button{border:1px solid var(--line);background:#0b202a;color:#9bdce8;padding:7px;cursor:pointer;font:10px ui-monospace,monospace}
 .gs-catalogue-settings button:disabled{opacity:.45;cursor:default}
 .gs-catalogue-settings>button{margin-top:8px;width:100%}
+
+.gs-bulk-progress{display:grid;gap:6px}.gs-bulk-progress progress{width:100%;height:12px;accent-color:#59c8db}.gs-bulk-progress p{margin:0;color:#a6cbd6}

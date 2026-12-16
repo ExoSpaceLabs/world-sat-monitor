@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useRef,useState,type FormEvent} from "react";
 import type {GroundStation} from "../../domain/ground-station";
-import {catalogueProviders,searchCatalogue,importCatalogueStation,catalogueStatus,importSelected,importAll,type BulkResult,type CatalogueProvider,type CatalogueStation} from "../../services/ground-station-catalogue-api";
+import {catalogueProviders,searchCatalogue,importCatalogueStation,catalogueStatus,importSelected,importAll,type BulkResult,type BulkProgress,type CatalogueProvider,type CatalogueStation} from "../../services/ground-station-catalogue-api";
 import {CatalogueSourceDetails} from "./CatalogueSourceDetails";
 
 const identity=(s:{provider?:string|null;provider_station_id?:string|null})=>JSON.stringify([s.provider,s.provider_station_id]);
@@ -24,6 +24,7 @@ export function GroundStationCatalogue({stations,loaded,onSaved,onImportBusy,onR
   const [bulkAccepted,setBulkAccepted]=useState(false);
   const [confirmation,setConfirmation]=useState<{mode:"selected"|"all";count:number;generation?:string}|null>(null);
   const [bulkResult,setBulkResult]=useState<BulkResult|null>(null);
+  const [bulkProgress,setBulkProgress]=useState<BulkProgress|null>(null);
   const [showPreviews,setShowPreviews]=useState(false);
   const [searching,setSearching]=useState(false);
   const [importing,setImporting]=useState(false);
@@ -85,7 +86,7 @@ export function GroundStationCatalogue({stations,loaded,onSaved,onImportBusy,onR
   const bulkSupported=providers.some(p=>p.bulk_import);
   const beginBulk=async(mode:"selected"|"all")=>{
     if(importLock.current||!loaded)return;
-    setError("");setBulkAccepted(false);setBulkResult(null);setNotice("");
+    setError("");setBulkAccepted(false);setBulkResult(null);setBulkProgress(null);setNotice("");
     if(mode==="selected"){setConfirmation({mode,count:selection.size});return;}
     importLock.current=true;setImporting(true);onImportBusy(true);
     try{
@@ -98,9 +99,10 @@ export function GroundStationCatalogue({stations,loaded,onSaved,onImportBusy,onR
   };
   const executeBulk=async()=>{
     if(!confirmation||importLock.current)return;
-    importLock.current=true;setImporting(true);onImportBusy(true);setError("");
+    importLock.current=true;setImporting(true);onImportBusy(true);setError("");setBulkProgress(null);
+    const report=(value:BulkProgress)=>{if(mounted.current)setBulkProgress(value);};
     try{
-      const result=confirmation.mode==="all"?await importAll(provider,confirmation.generation!,bulkAccepted):await importSelected(Array.from(selection.values()).map(s=>({provider:s.provider,provider_station_id:s.provider_station_id})),bulkAccepted);
+      const result=confirmation.mode==="all"?await importAll(provider,confirmation.generation!,bulkAccepted,report):await importSelected(Array.from(selection.values()).map(s=>({provider:s.provider,provider_station_id:s.provider_station_id})),bulkAccepted,report);
       onRefresh();
       if(mounted.current){setBulkResult(result);setConfirmation(null);setSelection(old=>{const next=new Map(old);for(const item of result.outcomes)if(item.status==="imported"||item.reason==="already_imported")next.delete(identity(item));return next;});setSelected(null);}
     }catch(e){onRefresh();if(mounted.current){setError(e instanceof Error?e.message:String(e));setConfirmation(null);}}
@@ -133,7 +135,7 @@ export function GroundStationCatalogue({stations,loaded,onSaved,onImportBusy,onR
       {selection.size>0&&<div className="gs-selected-list" aria-label="Selected stations">{Array.from(selection.values()).map(s=><div className="gs-entry" key={identity(s)}><div>{s.name}<small>{s.provider.toUpperCase()} · ID {s.provider_station_id}</small></div><button type="button" disabled={importing} onClick={()=>{setSelected(identity(s));setAccepted(false);}} aria-label={`Inspect selected ${s.name}`}>PREVIEW</button><button type="button" disabled={importing||!!confirmation} onClick={()=>toggleSelection(s)} aria-label={`Remove selected ${s.name}`}>REMOVE</button></div>)}</div>}
       {bulkSupported&&<div className="gs-bulk-actions"><button type="button" disabled={!loaded||importing||!!confirmation||!selection.size} onClick={()=>void beginBulk("selected")}>IMPORT SELECTED ({selection.size})</button><button type="button" disabled={!loaded||importing||!!confirmation||!providers.find(p=>p.name===provider)?.bulk_import} onClick={()=>void beginBulk("all")}>IMPORT ALL</button></div>}
       {selection.size>0&&<><button type="button" aria-expanded={showPreviews} onClick={()=>setShowPreviews(v=>!v)}>{showPreviews?"HIDE SELECTED PREVIEWS":"PREVIEW SELECTED"}</button>{showPreviews&&<div className="gs-selected-list" aria-label="Selected station previews">{Array.from(selection.values()).map(s=><details key={identity(s)} open={selection.size<=10}><summary>{s.name} · {s.provider}</summary><p>{s.latitude_deg}°, {s.longitude_deg}° · Height {s.altitude_m??"Unavailable"} m</p><p>Elevation: {s.min_elevation_deg??"Unspecified"} · Range: {s.max_range_km??"Unspecified"}</p><CatalogueSourceDetails source={s.source_metadata} fetchedAt={s.fetched_at}/></details>)}</div>}</>}
-      {confirmation&&<section className="gs-catalogue-preview" aria-label="Confirm bulk import"><h3>Confirm {confirmation.mode==="all"?"entire "+provider+" catalogue":"selected stations"} import</h3><p>{confirmation.count.toLocaleString()} definitions will be processed. Existing identities are skipped; new stations remain inactive.</p><label className="gs-toggle"><input type="checkbox" checked={bulkAccepted} disabled={importing} onChange={e=>setBulkAccepted(e.target.checked)}/>Accept approximate geometric heights (source datum unknown). Otherwise affected stations are skipped.</label><button type="button" disabled={importing} onClick={()=>void executeBulk()}>{importing?"IMPORTING…":"CONFIRM IMPORT"}</button><button type="button" disabled={importing} onClick={()=>setConfirmation(null)}>CANCEL</button>{importing&&<p role="status">Processing catalogue definitions…</p>}</section>}
+      {confirmation&&<section className="gs-catalogue-preview" aria-label="Confirm bulk import"><h3>Confirm {confirmation.mode==="all"?"entire "+provider+" catalogue":"selected stations"} import</h3><p>{confirmation.count.toLocaleString()} definitions will be processed. Existing identities are skipped; new stations remain inactive.</p><label className="gs-toggle"><input type="checkbox" checked={bulkAccepted} disabled={importing} onChange={e=>setBulkAccepted(e.target.checked)}/>Accept approximate geometric heights (source datum unknown). Otherwise affected stations are skipped.</label><button type="button" disabled={importing} onClick={()=>void executeBulk()}>{importing?"IMPORTING…":"CONFIRM IMPORT"}</button><button type="button" disabled={importing} onClick={()=>setConfirmation(null)}>CANCEL</button>{importing&&<div className="gs-bulk-progress"><progress aria-label="Bulk import progress" max={bulkProgress?.total||confirmation.count||1} value={bulkProgress?.processed??0}/><p role="status">{bulkProgress?`${bulkProgress.processed.toLocaleString()} / ${bulkProgress.total.toLocaleString()} processed · ${bulkProgress.imported.toLocaleString()} imported · ${bulkProgress.skipped.toLocaleString()} skipped · ${bulkProgress.failed.toLocaleString()} failed`:"Preparing catalogue import…"}</p></div>}</section>}
       {bulkResult&&<section className="gs-catalogue-preview" aria-label="Bulk import result"><p role="status">{bulkResult.imported} imported · {bulkResult.skipped} skipped · {bulkResult.failed} failed · {bulkResult.total} total</p><details><summary>Outcome details</summary><div className="gs-selected-list">{bulkResult.outcomes.map(o=><div key={identity(o)}>{o.provider} · {o.provider_station_id}: {o.status}{o.reason?" ("+o.reason+")":""}</div>)}</div></details></section>}
       {chosen&&<section className="gs-catalogue-preview" aria-label="Station preview">
         <h3>{chosen.name}</h3>

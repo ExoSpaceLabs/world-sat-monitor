@@ -45,9 +45,66 @@ export function refreshCatalogues(provider?:string,signal?:AbortSignal){
 export type CatalogueIdentity={provider:string;provider_station_id:string};
 export type BulkOutcome=CatalogueIdentity&{status:"imported"|"skipped"|"failed";reason:string|null};
 export type BulkResult={total:number;imported:number;skipped:number;failed:number;outcomes:BulkOutcome[]};
-export function importSelected(stations:CatalogueIdentity[],accept:boolean){
-  return request<BulkResult>("/import-selected","POST",{stations,accept_approximate_height:accept});
+export type BulkProgress={total:number;processed:number;imported:number;skipped:number;failed:number};
+
+export async function readBulkProgress(response:Response,onProgress:(value:BulkProgress)=>void):Promise<BulkResult>{
+  if(!response.ok){
+    const value=await response.json().catch(()=>({detail:null}));
+    throw new Error(typeof value.detail==="string"?value.detail:`Catalogue request failed (HTTP ${response.status})`);
+  }
+  if(!response.body||!response.headers.get("content-type")?.includes("application/x-ndjson")){
+    throw new Error("Catalogue progress response unavailable; refresh Managed before retrying.");
+  }
+  const reader=response.body.getReader(),decoder=new TextDecoder();
+  let buffer="",previous:BulkProgress|undefined,result:BulkResult|undefined;
+  const validCounts=(value:BulkProgress)=>
+    [value.total,value.processed,value.imported,value.skipped,value.failed].every(n=>Number.isSafeInteger(n)&&n>=0)&&
+    value.processed<=value.total&&value.imported+value.skipped+value.failed===value.processed;
+  const consume=(line:string)=>{
+    const event=JSON.parse(line);
+    if(result)throw new Error("Unexpected data after catalogue import result.");
+    if(event.type==="error")throw new Error(event.detail);
+    if(event.type==="progress"){
+      const progress:BulkProgress=event;
+      if(!validCounts(progress)||(previous&&(previous.total!==progress.total||progress.processed<previous.processed||
+        progress.imported<previous.imported||progress.skipped<previous.skipped||progress.failed<previous.failed))){
+        throw new Error("Invalid catalogue progress.");
+      }
+      previous=progress;
+      onProgress(progress);
+    }else if(event.type==="result"){
+      const value:BulkResult=event.result;
+      if(!previous||previous.processed!==previous.total||value.total!==previous.total||
+        value.imported!==previous.imported||value.skipped!==previous.skipped||value.failed!==previous.failed||
+        !Array.isArray(value.outcomes)||value.outcomes.length!==value.total){
+        throw new Error("Incomplete catalogue import result; refresh Managed before retrying.");
+      }
+      result=value;
+    }else throw new Error("Unknown catalogue progress event.");
+  };
+  try{
+    while(true){
+      const {done,value}=await reader.read();
+      buffer+=decoder.decode(value,{stream:!done});
+      const lines=buffer.split("\n");buffer=lines.pop()??"";
+      for(const line of lines)if(line.trim())consume(line);
+      if(done)break;
+    }
+    if(buffer.trim()||!result)throw new Error("Catalogue import interrupted; refresh Managed before retrying.");
+    return result;
+  }finally{
+    await reader.cancel().catch(()=>{});
+    reader.releaseLock();
+  }
 }
-export function importAll(provider:string,generation:string,accept:boolean){
-  return request<BulkResult>("/"+encodeURIComponent(provider)+"/import-all","POST",{generation,confirm:true,accept_approximate_height:accept});
+async function requestBulk(path:string,data:object,onProgress:(value:BulkProgress)=>void){
+  const res=await fetch(ROOT+path+"?stream=true",{method:"POST",cache:"no-store",
+    headers:{"Content-Type":"application/json","Accept":"application/x-ndjson"},body:JSON.stringify(data)});
+  return readBulkProgress(res,onProgress);
+}
+export function importSelected(stations:CatalogueIdentity[],accept:boolean,onProgress:(value:BulkProgress)=>void){
+  return requestBulk("/import-selected",{stations,accept_approximate_height:accept},onProgress);
+}
+export function importAll(provider:string,generation:string,accept:boolean,onProgress:(value:BulkProgress)=>void){
+  return requestBulk("/"+encodeURIComponent(provider)+"/import-all",{generation,confirm:true,accept_approximate_height:accept},onProgress);
 }

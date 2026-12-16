@@ -3,6 +3,8 @@
 Run only against the isolated CI database. No external acquisition.
 """
 from datetime import datetime, timezone
+import json
+from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi import FastAPI
@@ -12,7 +14,7 @@ from app.db import connect
 from app.migrations import migrate_schema
 from app.ground_station_catalogue import CatalogueStation
 from app.ground_station_catalogue_cache import publish_snapshot
-from app.ground_station_catalogue_api import router
+from app.ground_station_catalogue_api import router, _stream_bulk
 
 migrate_schema()
 app = FastAPI()
@@ -71,7 +73,38 @@ try:
     assert client.post(root+"/import-selected",json={"stations":[{**identity(sat),"latitude_deg":0}]}).status_code==422
     with connect() as connection:
         assert connection.execute("SELECT count(*) AS n FROM ground_stations WHERE provider_station_id LIKE %s",(prefix+"%",)).fetchone()["n"]==3
-    print("PASS: mixed-provider identity, duplicate skip, consent, missing height, generation guard, unlisted full import, inactive insertion and activation preservation")
+    # Progress is emitted only after the current batch commits, including if
+    # a consumer stops reading. Retry uses the same server-owned identities.
+    first, second = station("esa_estrack","stream-first"), station("esa_estrack","stream-second")
+    with connect() as connection:
+        new_generation=publish_snapshot(connection,"esa_estrack",[first,second])
+    with patch("app.ground_station_catalogue_api.BULK_BATCH_SIZE",1):
+        records=[(s.provider,s.provider_station_id,s.model_dump(mode="json")) for s in (first,second)]
+        stream=_stream_bulk(records,True)
+        assert json.loads(next(stream))["processed"]==0
+        progress=json.loads(next(stream))
+        assert progress=={"type":"progress","total":2,"processed":1,"imported":1,"skipped":0,"failed":0}
+        with connect() as connection:
+            rows=connection.execute("SELECT provider_station_id,enabled FROM ground_stations WHERE provider_station_id=ANY(%s)",
+                                    ([first.provider_station_id,second.provider_station_id],)).fetchall()
+            assert rows==[{"provider_station_id":first.provider_station_id,"enabled":False}],rows
+        stream.close()
+        streamed_payload={**payload,"generation":str(new_generation)}
+        stale=client.post(root+"/esa_estrack/import-all?stream=true",json=payload)
+        assert stale.status_code==409,stale.text
+        response=client.post(root+"/esa_estrack/import-all?stream=true",json=streamed_payload)
+        assert response.status_code==200 and response.headers["content-type"].startswith("application/x-ndjson"),response.text
+        assert response.headers["x-accel-buffering"]=="no"
+        events=[json.loads(line) for line in response.iter_lines()]
+        assert [e["processed"] for e in events[:-1]]==[0,1,2],events
+        assert events[-1]["type"]=="result"
+        result=events[-1]["result"]
+        assert (result["total"],result["imported"],result["skipped"],result["failed"])==(2,1,1,0),result
+        response=client.post(root+"/import-selected?stream=true",json={"stations":[identity(sat),identity(first)]})
+        assert response.status_code==200,response.text
+        result=json.loads(list(response.iter_lines())[-1])["result"]
+        assert result["skipped"]==2 and result["imported"]==0,result
+    print("PASS: mixed-provider identity, duplicate skip, consent, missing height, generation guard, full import, activation preservation, committed progress, interruption and retry")
 finally:
     with connect() as connection:
         connection.execute("DELETE FROM ground_stations WHERE provider_station_id LIKE %s",(prefix+"%",))

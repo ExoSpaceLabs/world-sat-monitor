@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import json
 from datetime import datetime, timedelta, timezone
 import math
 from pathlib import Path
@@ -606,6 +607,7 @@ class BrowserSmokeTests(unittest.TestCase):
                     route.fulfill(json={"stations":[fixture],"next_cursor":"1:1","rejected_count":0})
             elif parsed.path.endswith(("/import-selected","/import-all")):
                 value=route.request.post_data_json
+                assert parse_qs(parsed.query)=={"stream":["true"]}
                 bulk_requests.append((parsed.path,value))
                 records=[fixture,esa[0]] if parsed.path.endswith("/import-selected") else esa
                 outcomes=[]
@@ -619,8 +621,11 @@ class BrowserSmokeTests(unittest.TestCase):
                     outcomes.append({"provider":key[0],"provider_station_id":key[1],
                         "status":"skipped" if existing else "imported","reason":"already_imported" if existing else None})
                 count=sum(o["status"]=="imported" for o in outcomes)
-                route.fulfill(json={"total":len(records),"imported":count,"skipped":len(records)-count,
-                    "failed":0,"outcomes":outcomes})
+                summary={"total":len(records),"imported":count,"skipped":len(records)-count,"failed":0}
+                events=[{"type":"progress","total":len(records),"processed":0,"imported":0,"skipped":0,"failed":0},
+                        {"type":"progress","processed":len(records),**summary},
+                        {"type":"result","result":{**summary,"outcomes":outcomes}}]
+                route.fulfill(content_type="application/x-ndjson",body="\n".join(map(json.dumps,events))+"\n")
             elif parsed.path.endswith("/import"):
                 value=route.request.post_data_json
                 imports.append(value)
