@@ -113,7 +113,7 @@ export function GroundStationCatalogue({stations,loaded,onSaved,onImportBusy,onR
     {capability==="ready"&&!providers.length&&<p role="status">{reason}</p>}
     {capability==="ready"&&providers.length>0&&<>
       <form className="gs-catalogue-search" onSubmit={submit}>
-        <label>Catalogue provider<select value={provider} disabled={importing||!!confirmation} onChange={e=>{clear();setConfirmation(null);setQuery("");setPickerOpen(false);setProvider(e.target.value);}}>{providers.map(p=><option key={p.name} value={p.name}>{p.label}</option>)}</select></label>
+        <label>Catalogue provider<select aria-label="Catalogue provider" value={provider} disabled={importing||!!confirmation} onChange={e=>{clear();setConfirmation(null);setQuery("");setPickerOpen(false);setProvider(e.target.value);}}>{providers.map(p=><option key={p.name} value={p.name}>{p.label}</option>)}</select></label>
         <label>Station name or ID<input value={query} maxLength={128} disabled={importing||!!confirmation} placeholder="Leave empty to browse" onChange={e=>{requestRef.current?.abort();setSearching(false);setQuery(e.target.value);setResults([]);setCursor(null);setHasSearched(false);setSelected(null);setAccepted(false);setRejected(0);setError("");}}/></label>
         <button type="submit" disabled={searching||importing||!!confirmation}>SEARCH</button>
         <button type="button" aria-expanded={pickerOpen} aria-controls="gs-catalogue-picker" disabled={importing||!!confirmation} onClick={()=>{if(pickerOpen){setPickerOpen(false);return;}setPickerOpen(true);if(!hasSearched)void search(false);}}>{pickerOpen?"CLOSE CATALOGUE":"BROWSE CATALOGUE"}</button>
