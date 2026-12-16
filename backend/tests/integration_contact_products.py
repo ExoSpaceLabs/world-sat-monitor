@@ -18,6 +18,7 @@ assert migrate_schema() is False
 tag=uuid4().hex[:8]
 now=datetime.now(timezone.utc)
 station_ids=[]
+other_stations=[]
 satellite_id=None
 
 
@@ -54,20 +55,25 @@ try:
         satellite_id=connection.execute(
             "INSERT INTO satellites(name,active) VALUES (%s,true) RETURNING id",("CONTACT-QA-"+tag,)
         ).fetchone()["id"]
-        for enabled in (True,True,False):
+        for enabled in (True,False,False):
             station_ids.append(connection.execute("""
                 INSERT INTO ground_stations(name,latitude_deg,longitude_deg,altitude_m,min_elevation_deg,max_range_km,enabled)
                 VALUES (%s,0,0,0,10,NULL,%s) RETURNING id
             """,("CONTACT-QA-"+tag,enabled)).fetchone()["id"])
         other_stations=[row["id"] for row in connection.execute(
-            "SELECT id FROM ground_stations WHERE NOT(id=ANY(%s::bigint[]))",(station_ids,)).fetchall()]
+            "SELECT id FROM ground_stations WHERE enabled AND NOT(id=ANY(%s::bigint[]))",(station_ids,)).fetchall()]
+        connection.execute("UPDATE ground_stations SET enabled=FALSE WHERE id=ANY(%s::bigint[])",(other_stations,))
     station,hidden,disabled=station_ids
     run1=create_run(now)
     with TemporaryDirectory() as temporary:
         path=Path(temporary)/"settings.json"
-        def scope(visible=True,hide=None,contact=False):
+        def scope(visible=True,inactive_ids=None,contact=False):
+            inactive = [hidden] if inactive_ids is None else inactive_ids
+            with connect() as connection:
+                connection.execute("UPDATE ground_stations SET enabled=NOT(id=ANY(%s::bigint[])) WHERE id=ANY(%s::bigint[])",
+                                   (inactive+[disabled],station_ids))
             path.write_text(json.dumps({"map":{"ground_stations_visible":visible,
-                "ground_station_hidden_marker_ids":other_stations+([hidden] if hide is None else hide),
+                "ground_station_hidden_marker_ids":[station,hidden],  # legacy preferences must not block enabled stations
                 "ground_station_contacts_visible":contact,"ground_station_cones_visible":False}}))
         def drain():
             # Only a small deterministic fixture population is expected here.
@@ -91,6 +97,7 @@ try:
         assert len(p["coverage"])==1 and p["windows"]==p["coverage"]
         assert not rows_for(run1,hidden) and not rows_for(run1,disabled)
         selection=ProductSelection(station_ids=[station,hidden,disabled],runs=[{"satellite_id":satellite_id,"run_id":run1}])
+        scope(inactive_ids=[])  # enabled second station is pending before worker reconciliation
         before_read=rows_for(run1,station)
         with patch("app.contact_intervals.build_contact_intervals",side_effect=AssertionError("read must not calculate")):
             cached=contact_products(selection)
@@ -109,8 +116,8 @@ try:
             connection.execute("UPDATE ground_stations SET name='RENAMED',updated_at=NOW() WHERE id=%s",(station,))
         drain()
         assert rows_for(run1,station)==[p]
-        # Hide/re-show: valid matching product is reused, not recomputed.
-        scope(hide=[station,hidden])
+        # Disable/re-enable: valid matching product is reused, not recomputed.
+        scope(inactive_ids=[station,hidden])
         assert not run_contact_once(path)
         scope()
         drain()
@@ -138,18 +145,18 @@ try:
         recovered=rows_for(run2,station)[0]
         assert recovered["status"]=="ready" and recovered["attempts"]==2
         assert len(rows_for(run1,station))==2
-        # Show another station; hide the first after the kernel completes.
+        # Enable another station; disable it after the kernel completes.
         # Cancellation at publication must not expose an obsolete ready result.
-        scope(hide=[station])
-        def hide_after_build(*args,**kwargs):
+        scope(inactive_ids=[station])
+        def disable_after_build(*args,**kwargs):
             result=build_contact_intervals(*args,**kwargs)
-            scope(hide=[station,hidden])
+            scope(inactive_ids=[station,hidden])
             return result
-        with patch("app.contact_service.build_contact_intervals",side_effect=hide_after_build):
+        with patch("app.contact_service.build_contact_intervals",side_effect=disable_after_build):
             assert run_contact_once(path)
         assert not rows_for(run2,hidden)
         # Failure is durable and backoff prevents immediate retry.
-        scope(hide=[station])
+        scope(inactive_ids=[station])
         with patch("app.contact_service.build_contact_intervals",side_effect=RuntimeError("fixture failure")):
             assert run_contact_once(path)
         failure=rows_for(run2,hidden)[0]
@@ -176,6 +183,8 @@ try:
     print("contact product lifecycle verified: scope, immutable keys, new generation, crash recovery, cancellation, retry, retention")
 finally:
     with connect() as connection:
+        if other_stations:
+            connection.execute("UPDATE ground_stations SET enabled=TRUE WHERE id=ANY(%s::bigint[])",(other_stations,))
         if station_ids:
             connection.execute("DELETE FROM ground_stations WHERE id=ANY(%s::bigint[])",(station_ids,))
         if satellite_id is not None:
