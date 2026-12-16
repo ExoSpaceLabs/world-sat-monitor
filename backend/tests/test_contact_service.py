@@ -21,9 +21,8 @@ class ContactServiceTests(TestCase):
                     "ground_station_cones_visible": not contact,
                 }}))
                 scope = read_live_scope(path)
-                self.assertTrue(scope.includes(1))
-                self.assertFalse(scope.includes(2))
-                self.assertFalse(scope.includes(3))
+                self.assertTrue(scope.visible)
+                self.assertFalse(hasattr(scope, "hidden_ids"))
             path.write_text(json.dumps({"map":{"ground_stations_visible":False}}))
             with patch("app.contact_service.connect") as connect:
                 self.assertFalse(run_contact_once(path))
@@ -32,7 +31,7 @@ class ContactServiceTests(TestCase):
     def test_malformed_scope_fails_closed(self):
         with TemporaryDirectory() as temporary:
             path=Path(temporary)/"settings.json"
-            for value in ([], {"map":[]}, {"map":{"ground_station_hidden_marker_ids":[True]}}):
+            for value in ([], {"map":[]}):
                 path.write_text(json.dumps(value))
                 with self.assertRaises(ValueError), patch("app.contact_service.connect") as connect:
                     run_contact_once(path)

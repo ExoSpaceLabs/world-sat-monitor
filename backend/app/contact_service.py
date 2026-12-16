@@ -29,30 +29,24 @@ FETCH_BATCH = 256
 @dataclass(frozen=True)
 class LiveStationScope:
     visible: bool
-    hidden_ids: frozenset[int]
-
-    def includes(self, station_id: int) -> bool:
-        return self.visible and station_id not in self.hidden_ids
 
 
 def read_live_scope(path: str | Path) -> LiveStationScope:
     """Read the backend's atomically published settings without modifying them.
 
     Fail closed on missing file, or malformed settings (raise to worker health).
-    Contact/cone toggles and names are deliberately not scope constraints.
+    Station activation is read from the registry; legacy hidden-marker IDs,
+    contact/cone toggles and names are deliberately not scope constraints.
     """
     try:
         with Path(path).open("r", encoding="utf-8") as stream:
             raw = json.load(stream)
     except FileNotFoundError:
-        return LiveStationScope(False, frozenset())
+        return LiveStationScope(False)
     if not isinstance(raw, dict) or not isinstance(raw.get("map"), dict):
         raise ValueError("invalid live station settings")
     value = raw["map"]
-    hidden = value.get("ground_station_hidden_marker_ids", [])
-    if not isinstance(hidden, list) or any(type(i) is not int or i <= 0 for i in hidden):
-        raise ValueError("invalid hidden station IDs")
-    return LiveStationScope(value.get("ground_stations_visible") is True, frozenset(hidden))
+    return LiveStationScope(value.get("ground_stations_visible") is True)
 
 
 class ObsoleteProduct(Exception):
@@ -73,8 +67,8 @@ def expected_cadence(job):
 
 
 def _check_requested(connection, key: ProductKey, path: str | Path) -> None:
-    if not read_live_scope(path).includes(key.station_id):
-        raise ObsoleteProduct("station hidden")
+    if not read_live_scope(path).visible:
+        raise ObsoleteProduct("global station visibility disabled")
     requested = product_still_requested(connection, key)
     connection.commit()
     if not requested:
@@ -116,7 +110,7 @@ def run_contact_once(path: str | Path | None = None) -> bool:
         # Session lock is released automatically when this connection closes,
         # including after a worker crash. Never hold a write transaction while
         # traversing a potentially long trajectory.
-        stations = select_station_geometries(guard, set(scope.hidden_ids))
+        stations = select_station_geometries(guard)
         job = claim_next_product(guard, stations)
         guard.commit()
         if job is None:
