@@ -5,8 +5,9 @@ import test from "node:test";
 const root = new URL("..", import.meta.url);
 
 test("application identity matches the declared release version", async () => {
-  const [page, about, application, aboutStyles, packageJson, lockJson, versionText, readme] = await Promise.all([
-    readFile(new URL("app/page.tsx", root), "utf8"),
+  const [layout, workspace, about, application, aboutStyles, packageJson, lockJson, versionText, readme] = await Promise.all([
+    readFile(new URL("app/layout.tsx", root), "utf8"),
+    readFile(new URL("app/components/world-sat-monitor/WorkspaceShell.tsx", root), "utf8"),
     readFile(new URL("app/components/about/AboutPanel.tsx", root), "utf8"),
     readFile(new URL("app/domain/application.ts", root), "utf8"),
     readFile(new URL("app/components/about/styles.css", root), "utf8"),
@@ -23,7 +24,8 @@ test("application identity matches the declared release version", async () => {
   assert.equal(pkg.version, version);
   assert.equal(lock.version, version);
   assert.equal(lock.packages[""].version, version);
-  assert.match(page, /<AboutControl\/>/);
+  assert.match(layout, /<WorkspaceShell>\{children\}<\/WorkspaceShell>/);
+  assert.match(workspace, /<AboutControl\/>/);
   assert.match(application, /owner: "ExoSpaceLabs"/);
   assert.ok(application.includes(`version: "${version}"`));
   assert.ok(readme.includes(`Current release: **v${version}**`));

@@ -1501,3 +1501,45 @@ vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
             capture("nadir")
         finally:
             self.context.request.delete(station_url)
+
+    def test_ui_021_analysis_workspace_navigation(self):
+        canvas = self._open()
+        about = self.page.get_by_role("button", name="ABOUT", exact=True)
+        expect(about).to_have_count(1)
+        expect(about).to_be_visible()
+        self.page.evaluate("""() => {
+            window.__analysisCanvas = document.querySelector("[data-layer='globe-map'] canvas.maplibregl-canvas");
+            window.__analysisWidth = window.__analysisCanvas.width;
+        }""")
+        nav = self.page.get_by_role("navigation", name="Workspace", exact=True)
+        nav.get_by_role("link", name="Analysis", exact=True).click()
+        expect(self.page).to_have_url(re.compile(r"/analysis/?$"))
+        expect(nav.get_by_role("link", name="Analysis", exact=True)).to_have_attribute("aria-current", "page")
+        expect(self.page.get_by_role("region", name="Orbital analysis", exact=True)).to_be_visible()
+        expect(self.page.get_by_text("Contact prediction data is not connected yet.", exact=True)).to_be_visible()
+        expect(canvas).to_have_count(1)
+        expect(about).to_have_count(1)
+        expect(about).to_be_visible()
+        self.page.wait_for_function("""() => {
+            const canvas = document.querySelector("[data-layer='globe-map'] canvas.maplibregl-canvas");
+            return canvas === window.__analysisCanvas && canvas.width > 0 && canvas.width < window.__analysisWidth;
+        }""")
+        nav.get_by_role("link", name="Globe", exact=True).click()
+        expect(self.page).to_have_url(BASE_URL + "/")
+        expect(nav.get_by_role("link", name="Globe", exact=True)).to_have_attribute("aria-current", "page")
+        expect(self.page.get_by_role("region", name="Orbital analysis", exact=True)).to_have_count(0)
+        self.page.wait_for_function("""() => {
+            const canvas = document.querySelector("[data-layer='globe-map'] canvas.maplibregl-canvas");
+            return canvas === window.__analysisCanvas && canvas.width === window.__analysisWidth;
+        }""")
+        self.page.goto(BASE_URL + "/analysis", wait_until="domcontentloaded")
+        expect(self.page.locator("footer")).to_contain_text("API ONLINE", timeout=45000)
+        expect(self.page.locator("footer")).to_contain_text("MAP READY", timeout=45000)
+        expect(self.page.get_by_role("region", name="Orbital analysis", exact=True)).to_be_visible()
+        expect(canvas).to_have_count(1)
+        expect(canvas).to_be_visible()
+        expect(about).to_have_count(1)
+        expect(about).to_be_visible()
+        about.click()
+        expect(self.page.get_by_label("About WorldSat Monitor", exact=True)).to_be_visible()
+        self.page.get_by_role("button", name="Close about panel", exact=True).click()

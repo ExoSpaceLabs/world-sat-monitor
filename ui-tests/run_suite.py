@@ -21,7 +21,8 @@ SHARDS = {
         "test_ui_010_group_create_failure_is_visible_and_non_destructive",
         "test_ui_011_mobile_controls_and_panels_fit_viewport",
         "test_ui_015_street_with_mixed_visibility_volumes_and_restart",
-        "test_ui_016_contact_api_persisted_ecef_snapshot"
+        "test_ui_016_contact_api_persisted_ecef_snapshot",
+        "test_ui_021_analysis_workspace_navigation"
     ],
     "volumes": [
         "test_ui_003_basemap_button_changes_rendered_pixels",

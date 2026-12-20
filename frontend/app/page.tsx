@@ -1,11 +1,4 @@
-import {AboutControl} from "./components/about/AboutPanel";
-import {WorldSatMonitor} from "./components/world-sat-monitor/WorldSatMonitor";
-
+// The persistent workspace is rendered by the root layout.
 export default function Home() {
-  return (
-    <>
-      <WorldSatMonitor/>
-      <AboutControl/>
-    </>
-  );
+  return null;
 }
