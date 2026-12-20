@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import {AnalysisWorkspace} from "../analysis/AnalysisWorkspace";
 import {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import {SpaceBackground} from "../background/SpaceBackground";
 import {DayNightLayer, type ShadowDebugState} from "../day-night/DayNightLayer";
@@ -83,13 +85,13 @@ function BasemapCredit({basemap}: {basemap: Basemap}) {
   return <>Tiles © <a href="https://www.esri.com/" target="_blank" rel="noreferrer">Esri</a> & providers</>;
 }
 
-export function WorldSatMonitor() {
+export function WorldSatMonitor({workspace = "globe"}: {workspace?: "globe" | "analysis"}) {
   const [resetKey, setResetKey] = useState(0);
   const [timeResetKey, setTimeResetKey] = useState(0);
   const [timeScale, setTimeScale] = useState(1);
-  const [objectsOpen, setObjectsOpen] = useState(true);
+  const [objectsOpen, setObjectsOpen] = useState(workspace === "globe");
   const [groupsOpen, setGroupsOpen] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(true);
+  const [detailsOpen, setDetailsOpen] = useState(workspace === "globe");
   const [satelliteManagerOpen, setSatelliteManagerOpen] = useState(false);
   const [settingsOpen,setSettingsOpen] = useState(false);
   const [settingsTab,setSettingsTab] = useState<SettingsTab>("map");
@@ -100,6 +102,13 @@ export function WorldSatMonitor() {
   const [groundStationsRefresh,setGroundStationsRefresh] = useState(0);
   const [mapState, setMapState] = useState<MapState>("loading");
   const [mapSession, setMapSession] = useState<MapSession | null>(null);
+  const globeHostRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!mapSession || !globeHostRef.current) return;
+    const observer = new ResizeObserver(() => mapSession.map.resize());
+    observer.observe(globeHostRef.current);
+    return () => observer.disconnect();
+  }, [mapSession]);
   const [basemap, setBasemap] = useState<Basemap>(DEFAULT_BASEMAP);
   const [scene, setScene] = useState<SceneOptions>({...DEFAULT_SCENE_OPTIONS});
   const [followSatellite, setFollowSatellite] = useState(false);
@@ -507,11 +516,20 @@ export function WorldSatMonitor() {
   const placement=contactPlacement(displayTarget.kind,appSettings.orbit.path.mode,appSettings.group_orbit.marker_placement);
   const contactDisplay=useLiveContacts(shownGroundStations,contactFrame,settingsLoaded&&appSettings.map.ground_stations_visible&&appSettings.map.ground_station_contacts_visible);
   const listPanelOpen = objectsOpen || groupsOpen;
+  const closeWorkspacePanels = () => {
+    setObjectsOpen(false); setGroupsOpen(false); setDetailsOpen(false);
+    setSatelliteManagerOpen(false); setSettingsOpen(false);
+  };
+  const analysis = workspace === "analysis";
 
   return (
-    <main className="monitor-shell" data-layer="page">
+    <main className={`monitor-shell${analysis ? " analysis-shell" : ""}`} data-layer="page">
       <header className="topbar">
         <div className="brand"><span className="brand-mark"/><div><strong>WORLDSAT</strong><small>MISSION MONITOR</small></div></div>
+        <nav className="workspace-navigation" aria-label="Workspace">
+          <Link href="/" aria-current={!analysis ? "page" : undefined} onClick={analysis ? closeWorkspacePanels : undefined}>Globe</Link>
+          <Link href="/analysis" aria-current={analysis ? "page" : undefined} onClick={!analysis ? closeWorkspacePanels : undefined}>Analysis</Link>
+        </nav>
         <div className="topbar-actions">
           <div className="system-state"><span className={apiState === "online" ? "online" : ""}/> {displayTarget.kind === "group" ? "GROUP DISPLAY" : satelliteIsMock ? "MOCK DATA" : "PROPAGATED DATA"} <b>UTC {now === INITIAL_UTC ? "--:--:--" : now.toISOString().slice(11, 19)}</b></div>
           <div className="display-mode-switch" role="group" aria-label="Display mode">
@@ -523,7 +541,8 @@ export function WorldSatMonitor() {
           <button className={`settings-trigger ${settingsOpen?"active":""}`} aria-expanded={settingsOpen} aria-label="Open settings" onClick={()=>{setSettingsOpen(open=>!open);setObjectsOpen(false);setGroupsOpen(false);setDetailsOpen(false);setSatelliteManagerOpen(false);}}><i/><span>SETTINGS</span></button>
         </div>
       </header>
-      <section className="viewport">
+      <section className={`viewport${analysis ? " analysis-viewport" : ""}`}>
+        <div className="workspace-globe" data-layer="workspace-globe" ref={globeHostRef}>
         <SpaceBackground enabled={scene.spaceEnvironment} orientation={orientation} solarState={solarState}/>
         <GlobeMap settingsReady={settingsLoaded} basemap={basemap} followSatellite={displayTarget.kind === "satellite" && followSatellite && selectedPositionReady} resetKey={resetKey} satellite={satellite} themeBaseColor={appSettings.map.themed_base_color} themeContrast={appSettings.map.themed_contrast} timeResetKey={timeResetKey} timeScale={timeScale} onMapSession={setMapSession} onMapState={setMapState} onOrientationChange={setOrientation} onRotationChange={handleRotationChange}>
           <DayNightLayer enabled={scene.spaceEnvironment} mapSession={mapSession} onDebugState={handleShadowDebugChange} opacity={scene.shadowOpacity} solarState={solarState}/>
@@ -535,6 +554,13 @@ export function WorldSatMonitor() {
         {selectedPositionReady && <SatelliteLayer mapSession={mapSession} satellite={satellite} track={pathActive ? satelliteTrack : []} selected onSelect={handleSatelliteSelect} onDebugState={handleOrbitDebugChange}/>} 
         <div className="eyebrow">ORBITAL VIEW / EARTH DETAIL</div>
         <div className="coordinates">{formatCoordinate(orientation.latitude, "N", "S")}&nbsp;&nbsp; {formatCoordinate(orientation.longitude, "E", "W")}&nbsp;&nbsp; Z{orientation.zoom.toFixed(1)}</div>
+        <div className="map-credit"><BasemapCredit basemap={basemap}/></div>
+        {displayTarget.kind === "group"
+          ? <div className="legend"><span><i className="sat-symbol"/> GROUP MEMBER</span><span>{appSettings.group_orbit.marker_placement.toUpperCase()}</span><span>{visibleGroupPositions.length}/{displayedGroup?.member_count ?? "--"} READY</span></div>
+          : <div className="legend"><span><i className="sat-symbol"/> SATELLITE</span><span><i className="history-symbol"/> HISTORY</span><span><i className="prediction-symbol"/> PREDICTION</span><span><i className="vector-symbol"/> HEADING VECTOR</span></div>}
+        <div className="controls"><span>{rotationLabel}</span><span>DRAG CHANGES CAMERA · EARTH KEEPS ROTATING</span><button onClick={handleReset} aria-label="Reset globe camera">RESET VIEW</button></div>
+        </div>
+        {analysis && <AnalysisWorkspace target={displayTarget.kind === "group" ? displayedGroup?.name ?? `Group ${displayedGroupId}` : satelliteIsMock ? "No propagated satellite selected" : satellite.name} mode={displayTarget.kind} utc={now === INITIAL_UTC ? null : now} stationCounts={groundStationsLoaded && !groundStationsError ? {managed: groundStations.length, enabled: groundStations.filter(station => station.enabled).length} : null} stationError={Boolean(groundStationsError)}/>}
         {scene.debug && <aside className="debug-overlay" data-layer="debug-overlay" aria-label="Scene debug telemetry"><strong>SCENE DEBUG</strong><dl><div><dt>SIM UTC</dt><dd>{now.toISOString()}</dd></div><div><dt>DISPLAY MODE</dt><dd>{displayTarget.kind.toUpperCase()}</dd></div><div><dt>TIME SCALE</dt><dd>{timeScale}×</dd></div><div><dt>EARTH ROT</dt><dd>{orientation.earthRotationDegrees.toFixed(3)}°</dd></div><div><dt>CAMERA FRAME</dt><dd>{orientation.cameraLockedToEarth ? "EARTH-LOCKED" : "INERTIAL"}</dd></div><div><dt>MAP PROJECTION</dt><dd>{mapProjection.toUpperCase()}</dd></div><div><dt>SUBSOLAR LON</dt><dd>{solarState.longitude.toFixed(3)}°</dd></div><div><dt>SUN RA (ECI)</dt><dd>{solarState.rightAscension.toFixed(3)}°</dd></div><div><dt>CAMERA / SUN Δ</dt><dd>{cameraSunDelta.toFixed(3)}°</dd></div><div><dt>SHADOW RENDER</dt><dd className={shadowDebug.ready ? "ok" : "bad"}>{shadowDebug.ready ? "READY" : "MISSING"}</dd></div><div><dt>SHADOW MESH</dt><dd>{shadowDebug.triangleCount} TRIANGLES</dd></div><div><dt>ORBIT RENDER</dt><dd className={displayTarget.kind === "group" || orbitDebug.ready ? "ok" : "bad"}>{displayTarget.kind === "group" ? `GROUP ${appSettings.group_orbit.marker_placement.toUpperCase()}` : orbitDebug.ready ? "READY" : "MISSING"}</dd></div><div><dt>ORBIT SHADER</dt><dd>{displayTarget.kind === "group" ? "N/A" : orbitDebug.shaderVariant.toUpperCase()}</dd></div><div><dt>ORBIT VERTICES</dt><dd>{displayTarget.kind === "group" ? "N/A" : `${orbitDebug.historyVertices} H · ${orbitDebug.predictionVertices} P · ${orbitDebug.headingVertices} V`}</dd></div><div><dt>ORBIT ERROR</dt><dd className={orbitDebug.error ? "bad" : ""}>{displayTarget.kind === "group" ? "--" : orbitDebug.error ?? "--"}</dd></div><div><dt>SAT ALTITUDE</dt><dd>{displayTarget.kind === "group" ? "--" : `${satellite.altitude.toFixed(1)} km · ${(altitudeRatio * 100).toFixed(2)}% R⊕`}</dd></div><div><dt>GROUP MARKERS</dt><dd>{visibleGroupPositions.length}</dd></div><div><dt>PATH POINTS</dt><dd>{pathActive ? satelliteTrack.length : 0}</dd></div><div><dt>PATH STEP</dt><dd>{pathActive && effectivePathResolution ? `${effectivePathResolution} s` : "--"}</dd></div></dl></aside>}
         {settingsOpen&&<SettingsPanel tab={settingsTab} onTab={setSettingsTab} onClose={()=>setSettingsOpen(false)}>
           {settingsTab==="map"?<MapSettingsPanel basemap={basemap} scene={scene} themeBaseColor={appSettings.map.themed_base_color} themeContrast={appSettings.map.themed_contrast} timeScale={timeScale} onBasemapChange={handleBasemapChange} onDebugChange={handleDebugChange} onEnvironmentChange={handleEnvironmentChange} onShadowOpacityChange={handleShadowOpacityChange} onThemeBaseColorChange={handleThemeBaseColorChange} onThemeContrastChange={handleThemeContrastChange} onTimeReset={handleTimeReset} onTimeScaleChange={handleTimeScaleChange} onReset={handleMapSettingsReset}/>:settingsTab==="orbital"?<OrbitSettingsPanel displayMode={displayTarget.kind} singleSettings={appSettings.orbit} groupSettings={appSettings.group_orbit} effectivePathResolution={displayTarget.kind === "satellite" && pathActive ? effectivePathResolution : null} onSingleChange={handleSingleOrbitSettingsChange} onGroupChange={handleGroupOrbitSettingsChange} onReset={handleOrbitSettingsReset}/>:<GroundStationSettings visible={appSettings.map.ground_stations_visible} names={appSettings.map.ground_station_names_visible} cones={appSettings.map.ground_station_cones_visible} nadir={placement==="nadir"} contacts={appSettings.map.ground_station_contacts_visible} contactMessage={contactDisplay.message} onContacts={value=>persistMapSettings({ground_station_contacts_visible:value})} opacity={appSettings.map.ground_station_volume_opacity} displayKm={appSettings.map.ground_station_render_extent_km} onDisplayKm={value=>persistMapSettings({ground_station_render_extent_km:value})} onVisibility={value=>persistMapSettings({ground_stations_visible:value})} onNames={value=>persistMapSettings({ground_station_names_visible:value})} onCones={value=>persistMapSettings({ground_station_cones_visible:value})} onOpacity={value=>persistMapSettings({ground_station_volume_opacity:value})} onReset={()=>persistMapSettings({ground_stations_visible:false,ground_station_hidden_marker_ids:[],ground_station_names_visible:true,ground_station_cones_visible:false,ground_station_contacts_visible:false,ground_station_hidden_cone_ids:[],ground_station_volume_opacity:1,ground_station_render_extent_km:5000})}/>}
@@ -544,11 +570,6 @@ export function WorldSatMonitor() {
         {groupsOpen && <GroupPanel groups={satelliteGroups} displayedGroupId={displayedGroupId} onDisplayGroup={handleGroupDisplay} onClose={() => setGroupsOpen(false)}/>} 
         {objectsOpen && <SatellitePanel satellite={satellite} managedSatellites={managedSatellites} selectedNoradId={selectedNoradId} onSelect={handleDisplayedSatelliteChange}/>} 
         {detailsOpen && <DetailsPanel basemap={basemap} followSatellite={displayTarget.kind === "satellite" && followSatellite} satellite={satellite} satelliteId={displayedManagedSatellite?.id ?? null} group={displayedGroup} groupPositions={visibleGroupPositions} displayMode={displayTarget.kind} positionReady={selectedPositionReady} solarState={solarState} isMock={satelliteIsMock} interpolated={positionInterpolated} docked={listPanelOpen} onToggleFollow={() => setFollowSatellite((active) => !active)} onClose={() => setDetailsOpen(false)}/>} 
-        <div className="map-credit"><BasemapCredit basemap={basemap}/></div>
-        {displayTarget.kind === "group"
-          ? <div className="legend"><span><i className="sat-symbol"/> GROUP MEMBER</span><span>{appSettings.group_orbit.marker_placement.toUpperCase()}</span><span>{visibleGroupPositions.length}/{displayedGroup?.member_count ?? "--"} READY</span></div>
-          : <div className="legend"><span><i className="sat-symbol"/> SATELLITE</span><span><i className="history-symbol"/> HISTORY</span><span><i className="prediction-symbol"/> PREDICTION</span><span><i className="vector-symbol"/> HEADING VECTOR</span></div>}
-        <div className="controls"><span>{rotationLabel}</span><span>DRAG CHANGES CAMERA · EARTH KEEPS ROTATING</span><button onClick={handleReset} aria-label="Reset globe camera">RESET VIEW</button></div>
       </section>
       <footer>
         <span>{displayTarget.kind === "group" ? `GROUP ${displayedGroup?.name ?? displayedGroupId}` : `OBJECT ${satellite.name}`} DISPLAYED</span>
