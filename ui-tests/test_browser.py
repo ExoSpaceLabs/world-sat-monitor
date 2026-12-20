@@ -1504,6 +1504,9 @@ vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
 
     def test_ui_021_analysis_workspace_navigation(self):
         canvas = self._open()
+        about = self.page.get_by_role("button", name="ABOUT", exact=True)
+        expect(about).to_have_count(1)
+        expect(about).to_be_visible()
         self.page.evaluate("""() => {
             window.__analysisCanvas = document.querySelector("[data-layer='globe-map'] canvas.maplibregl-canvas");
             window.__analysisWidth = window.__analysisCanvas.width;
@@ -1515,6 +1518,8 @@ vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
         expect(self.page.get_by_role("region", name="Orbital analysis", exact=True)).to_be_visible()
         expect(self.page.get_by_text("Contact prediction data is not connected yet.", exact=True)).to_be_visible()
         expect(canvas).to_have_count(1)
+        expect(about).to_have_count(1)
+        expect(about).to_be_visible()
         self.page.wait_for_function("""() => {
             const canvas = document.querySelector("[data-layer='globe-map'] canvas.maplibregl-canvas");
             return canvas === window.__analysisCanvas && canvas.width > 0 && canvas.width < window.__analysisWidth;
@@ -1533,3 +1538,8 @@ vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
         expect(self.page.get_by_role("region", name="Orbital analysis", exact=True)).to_be_visible()
         expect(canvas).to_have_count(1)
         expect(canvas).to_be_visible()
+        expect(about).to_have_count(1)
+        expect(about).to_be_visible()
+        about.click()
+        expect(self.page.get_by_label("About WorldSat Monitor", exact=True)).to_be_visible()
+        self.page.get_by_role("button", name="Close about panel", exact=True).click()
