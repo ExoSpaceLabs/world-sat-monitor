@@ -24,7 +24,7 @@ import {DetailsPanel, SatelliteManager, SatellitePanel} from "../satellite/Satel
 import {MapSettingsPanel} from "../settings/MapSettingsPanel";
 import {SettingsPanel,type SettingsTab} from "../settings/SettingsPanel";
 import {GroundStationSettings} from "../settings/GroundStationSettings";
-import {INITIAL_UTC, INITIAL_VIEW, normalizeLongitude, type SceneOrientation} from "../../domain/scene";
+import {ANALYSIS_MIN_ZOOM, analysisViewportZoom, INITIAL_UTC, INITIAL_VIEW, normalizeLongitude, type SceneOrientation} from "../../domain/scene";
 import {
   EARTH_RADIUS_KM,
   MOCK_SATELLITE,
@@ -103,12 +103,43 @@ export function WorldSatMonitor({workspace = "globe"}: {workspace?: "globe" | "a
   const [mapState, setMapState] = useState<MapState>("loading");
   const [mapSession, setMapSession] = useState<MapSession | null>(null);
   const globeHostRef = useRef<HTMLDivElement>(null);
+  const viewportCameraRef = useRef<{
+    map: MapSession["map"]; workspace: "globe" | "analysis"; width: number; height: number; mainZoom: number;
+  } | null>(null);
   useEffect(() => {
     if (!mapSession || !globeHostRef.current) return;
-    const observer = new ResizeObserver(() => mapSession.map.resize());
-    observer.observe(globeHostRef.current);
+    const {map} = mapSession;
+    const host = globeHostRef.current;
+    const applyViewport = () => {
+      const width = host.clientWidth, height = host.clientHeight;
+      if (!width || !height) return;
+      let state = viewportCameraRef.current;
+      if (!state || state.map !== map) {
+        state = {map, workspace: "globe", width: 0, height: 0, mainZoom: map.getZoom()};
+        viewportCameraRef.current = state;
+      }
+      const changedWorkspace = state.workspace !== workspace;
+      const changedSize = state.width !== width || state.height !== height;
+      if (changedWorkspace && workspace === "analysis") state.mainZoom = map.getZoom();
+      map.resize();
+      if (workspace === "analysis" && (changedWorkspace || changedSize)) {
+        map.stop();
+        map.setMinZoom(ANALYSIS_MIN_ZOOM);
+        map.jumpTo({zoom: analysisViewportZoom(width, height, map.getCenter().lat)});
+      } else if (changedWorkspace) {
+        map.stop();
+        map.setMinZoom(0);
+        map.jumpTo({zoom: state.mainZoom});
+      }
+      state.workspace = workspace;
+      state.width = width;
+      state.height = height;
+    };
+    applyViewport();
+    const observer = new ResizeObserver(applyViewport);
+    observer.observe(host);
     return () => observer.disconnect();
-  }, [mapSession]);
+  }, [mapSession, workspace]);
   const [basemap, setBasemap] = useState<Basemap>(DEFAULT_BASEMAP);
   const [scene, setScene] = useState<SceneOptions>({...DEFAULT_SCENE_OPTIONS});
   const [followSatellite, setFollowSatellite] = useState(false);
@@ -544,7 +575,7 @@ export function WorldSatMonitor({workspace = "globe"}: {workspace?: "globe" | "a
       <section className={`viewport${analysis ? " analysis-viewport" : ""}`}>
         <div className="workspace-globe" data-layer="workspace-globe" ref={globeHostRef}>
         <SpaceBackground enabled={scene.spaceEnvironment} orientation={orientation} solarState={solarState}/>
-        <GlobeMap settingsReady={settingsLoaded} basemap={basemap} followSatellite={displayTarget.kind === "satellite" && followSatellite && selectedPositionReady} resetKey={resetKey} satellite={satellite} themeBaseColor={appSettings.map.themed_base_color} themeContrast={appSettings.map.themed_contrast} timeResetKey={timeResetKey} timeScale={timeScale} onMapSession={setMapSession} onMapState={setMapState} onOrientationChange={setOrientation} onRotationChange={handleRotationChange}>
+        <GlobeMap workspace={workspace} settingsReady={settingsLoaded} basemap={basemap} followSatellite={displayTarget.kind === "satellite" && followSatellite && selectedPositionReady} resetKey={resetKey} satellite={satellite} themeBaseColor={appSettings.map.themed_base_color} themeContrast={appSettings.map.themed_contrast} timeResetKey={timeResetKey} timeScale={timeScale} onMapSession={setMapSession} onMapState={setMapState} onOrientationChange={setOrientation} onRotationChange={handleRotationChange}>
           <DayNightLayer enabled={scene.spaceEnvironment} mapSession={mapSession} onDebugState={handleShadowDebugChange} opacity={scene.shadowOpacity} solarState={solarState}/>
         </GlobeMap>
         <GroundStationConeLayer mapSession={mapSession} stations={coneStations} visible={placement==="orbit"&&appSettings.map.ground_stations_visible&&appSettings.map.ground_station_cones_visible} hiddenIds={appSettings.map.ground_station_hidden_cone_ids} opacity={appSettings.map.ground_station_volume_opacity} displayKm={appSettings.map.ground_station_render_extent_km}/>
