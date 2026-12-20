@@ -155,6 +155,11 @@ jobs:
           PYTHONPATH: backend
           DATABASE_URL: postgresql://worldsat:worldsat@localhost:5432/worldsat
         run: python backend/tests/integration_catalogue_sync.py
+      - name: Verify mixed-provider bulk catalogue import
+        env:
+          PYTHONPATH: backend
+          DATABASE_URL: postgresql://worldsat:worldsat@localhost:5432/worldsat
+        run: python backend/tests/integration_catalogue_bulk.py
 
   production-images:
     name: Build production images once
@@ -320,6 +325,8 @@ jobs:
 
           curl --fail --silent -o /dev/null -w '%{http_code}' -X DELETE             "http://localhost:3000/api/v1/satellites/${satellite_id}" | grep '^204$'
           curl --silent -o /dev/null -w '%{http_code}'             "http://localhost:3000/api/v1/satellites/${satellite_id}" | grep '^404$'
+      - name: Verify streamed catalogue import through production gateway
+        run: python backend/tests/integration_catalogue_stream_http.py
       - name: Show logs on failure
         if: failure()
         run: docker compose logs

@@ -418,6 +418,18 @@ async function handle(ctx: Context): Promise<Response> {
       if (!created) return error(429,"Demo ground station limit reached");
       return response(groundStationPayload(created),201);
     }
+    if (id==="bulk-enabled" && method==="PATCH") {
+      const data=await body(ctx);
+      if(Object.keys(data).some(key=>key!=="station_ids"&&key!=="enabled")||typeof data.enabled!=="boolean"||
+        !Array.isArray(data.station_ids)||data.station_ids.length<1||data.station_ids.length>200||
+        !data.station_ids.every(value=>typeof value==="number"&&Number.isSafeInteger(value)&&value>0))
+        return error(422,"Valid station IDs and enabled boolean required");
+      const enabled=data.enabled?1:0;
+      const updated=await rows(db,`UPDATE sites_ground_stations SET enabled=?,updated_at=?
+        WHERE visitor_id=? AND id IN (SELECT value FROM json_each(?)) AND enabled<>? RETURNING id`,
+        enabled,iso(),visitor,JSON.stringify([...new Set(data.station_ids)]),enabled);
+      return response({updated_ids:updated.map(row=>Number(row.id)).sort((a,b)=>a-b)});
+    }
     if (id && !/^\d+$/.test(id)) return error(404,"Ground station not found");
     if (id && method === "GET") {
       const record = await one(db,"SELECT * FROM sites_ground_stations WHERE id=? AND visitor_id=?",id,visitor);

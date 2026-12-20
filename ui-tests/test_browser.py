@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import json
 from datetime import datetime, timedelta, timezone
 import math
 from pathlib import Path
@@ -484,10 +485,15 @@ class BrowserSmokeTests(unittest.TestCase):
         name = "QA-GS-" + uuid.uuid4().hex[:8]
         panel = self._gs_manager()
         expect(panel).to_be_visible()
+        expect(panel.get_by_role("button",name="ADD STATION",exact=True)).to_have_count(0)
+        panel.get_by_role("button",name="CATALOGUE",exact=True).click()
+        panel.get_by_label("Catalogue provider",exact=True).select_option("custom")
         panel.get_by_role("textbox", name="Station name", exact=True).fill(name)
         panel.get_by_label("Latitude (°)", exact=True).fill("0")
         panel.get_by_label("Longitude (°)", exact=True).fill("0")
         panel.get_by_role("button", name="ADD STATION", exact=True).click()
+        expect(panel.get_by_text(name+" added. Manage it in Managed.")).to_be_visible()
+        panel.get_by_role("button",name="MANAGED",exact=True).click()
         expect(panel.get_by_role("button", name="Edit " + name)).to_be_visible()
         station = next(s for s in self.context.request.get(BASE_URL + "/api/v1/ground-stations").json()["ground_stations"] if s["name"] == name)
         marker = self.page.locator(f".ground-station-marker[data-station-id='{station['id']}']")
@@ -505,6 +511,18 @@ class BrowserSmokeTests(unittest.TestCase):
             expect(panel.get_by_role("button", name="Enable " + name, exact=True)).to_be_visible()
             expect(marker).to_have_count(0)
             self.assertFalse(self.context.request.get(station_url).json()["enabled"])
+            panel.get_by_label("Search managed stations",exact=True).fill(name)
+            panel.get_by_role("button",name="ENABLE ALL",exact=True).click()
+            confirm=panel.get_by_role("region",name="Confirm managed bulk action")
+            expect(confirm).to_contain_text("1 station (matching filters, all pages)")
+            confirm.get_by_role("button",name="CONFIRM BULK ACTION",exact=True).click()
+            expect(marker).to_have_count(1)
+            self.assertTrue(self.context.request.get(station_url).json()["enabled"])
+            panel.get_by_role("button",name="DISABLE ALL",exact=True).click()
+            confirm.get_by_role("button",name="CONFIRM BULK ACTION",exact=True).click()
+            expect(marker).to_have_count(0)
+            self.assertFalse(self.context.request.get(station_url).json()["enabled"])
+            panel.get_by_label("Search managed stations",exact=True).fill("")
             panel.get_by_role("button", name="Enable " + name, exact=True).click()
             expect(marker).to_have_count(1)
             self.assertTrue(self.context.request.get(station_url).json()["enabled"])
@@ -525,7 +543,7 @@ class BrowserSmokeTests(unittest.TestCase):
             panel.get_by_role("button", name="Disable " + name, exact=True).click()
             expect(marker).to_have_count(0)
             panel.get_by_role("button", name="SAVE STATION").click()
-            expect(panel.get_by_role("button", name="ADD STATION", exact=True)).to_be_visible()
+            expect(panel.get_by_role("button", name="SAVE STATION", exact=True)).to_have_count(0)
             self.assertFalse(self.context.request.get(station_url).json()["enabled"])
             self.assertAlmostEqual(self.context.request.get(station_url).json()["min_elevation_deg"], 10.1)
             expect(self.page.locator("footer")).to_contain_text("SETTINGS SAVED", timeout=15000)
@@ -552,8 +570,10 @@ class BrowserSmokeTests(unittest.TestCase):
             panel=self._gs_manager()
             panel.get_by_role("button",name="CATALOGUE",exact=True).click()
             expect(panel.get_by_role("status")).to_contain_text("not available in the Sites runtime")
-            panel.get_by_role("button",name="MANAGED",exact=True).click()
+            expect(panel.get_by_label("Catalogue provider",exact=True)).to_have_value("custom")
             expect(panel.get_by_role("button",name="ADD STATION",exact=True)).to_be_visible()
+            panel.get_by_role("button",name="MANAGED",exact=True).click()
+            expect(panel.get_by_role("button",name="ADD STATION",exact=True)).to_have_count(0)
             return
         from urllib.parse import parse_qs
         from copy import deepcopy
@@ -569,8 +589,13 @@ class BrowserSmokeTests(unittest.TestCase):
                  "min_elevation_deg":None,"max_range_km":None,"source_metadata":source,
                  "fetched_at":"2026-01-01T00:00:00Z","importable":True}
         other={**fixture,"provider_station_id":"40","name":"QA Missing Height","altitude_m":None,"importable":False}
+        esa=[{**fixture,"provider":"esa_estrack","provider_station_id":str(39+n),
+              "name":f"QA ESTRACK {n:02d}","altitude_policy":"normalized_wgs84"} for n in range(26)]
+        bulk_requests=[]
+        bulk_registry={}
         state={"station":None,"failed":False}
         imports=[]
+        refreshes=[]
         station_id=900000001
         catalogue="/api/v1/ground-station-catalogue"
         registry="/api/v1/ground-stations"
@@ -578,10 +603,19 @@ class BrowserSmokeTests(unittest.TestCase):
             parsed=urlsplit(route.request.url)
             if parsed.path.endswith("/providers"):
                 route.fulfill(json={"providers":[{"name":"satnogs","label":"SatNOGS Network",
-                    "licence":"CC BY-SA","licence_source":"https://docs.satnogs.org/","bulk_import":False}]})
+                    "licence":"CC BY-SA","licence_source":"https://docs.satnogs.org/","bulk_import":True},
+                    {"name":"esa_estrack","label":"ESA ESTRACK","licence":"ESA","licence_source":"https://esa.int/","bulk_import":True}]})
+            elif parsed.path.endswith("/status"):
+                route.fulfill(json={"providers":[{"provider":"satnogs","generation":"fixture","status":"ready","station_count":2,"rejected_count":1,"refreshed_at":"2026-01-01T00:00:00Z","stale":False,"last_error":None},
+                    {"provider":"esa_estrack","generation":"esa-fixture","status":"ready","station_count":26,"rejected_count":0,"refreshed_at":"2026-01-01T00:00:00Z","stale":False,"last_error":None}]})
+            elif parsed.path.endswith("/refresh"):
+                refreshes.append(parsed.path)
+                route.fulfill(status=202,json={"requested":["satnogs"]})
             elif parsed.path.endswith("/search"):
-                q=parse_qs(parsed.query)
-                if q.get("q")==["outage"] and not state["failed"]:
+                q=parse_qs(parsed.query,keep_blank_values=True)
+                if "/esa_estrack/" in parsed.path:
+                    route.fulfill(json={"stations":[esa[0]],"next_cursor":None,"rejected_count":0})
+                elif q.get("q")==["outage"] and not state["failed"]:
                     state["failed"]=True
                     route.fulfill(status=503,json={"detail":"SatNOGS temporarily unavailable"})
                 elif q.get("q")==["outage"]:
@@ -590,6 +624,27 @@ class BrowserSmokeTests(unittest.TestCase):
                     route.fulfill(json={"stations":[fixture,other],"next_cursor":None,"rejected_count":1})
                 else:
                     route.fulfill(json={"stations":[fixture],"next_cursor":"1:1","rejected_count":0})
+            elif parsed.path.endswith(("/import-selected","/import-all")):
+                value=route.request.post_data_json
+                assert parse_qs(parsed.query)=={"stream":["true"]}
+                bulk_requests.append((parsed.path,value))
+                records=[fixture,esa[0]] if parsed.path.endswith("/import-selected") else esa
+                outcomes=[]
+                for record in records:
+                    key=(record["provider"],record["provider_station_id"])
+                    existing=key in bulk_registry
+                    if not existing:
+                        bulk_registry[key]={**record,"id":station_id+1+len(bulk_registry),"origin":"provider",
+                           "enabled":False,"min_elevation_deg":0,"created_at":record["fetched_at"],
+                           "updated_at":record["fetched_at"],"source_fetched_at":record["fetched_at"]}
+                    outcomes.append({"provider":key[0],"provider_station_id":key[1],
+                        "status":"skipped" if existing else "imported","reason":"already_imported" if existing else None})
+                count=sum(o["status"]=="imported" for o in outcomes)
+                summary={"total":len(records),"imported":count,"skipped":len(records)-count,"failed":0}
+                events=[{"type":"progress","total":len(records),"processed":0,"imported":0,"skipped":0,"failed":0},
+                        {"type":"progress","processed":len(records),**summary},
+                        {"type":"result","result":{**summary,"outcomes":outcomes}}]
+                route.fulfill(content_type="application/x-ndjson",body="\n".join(map(json.dumps,events))+"\n")
             elif parsed.path.endswith("/import"):
                 value=route.request.post_data_json
                 imports.append(value)
@@ -608,7 +663,17 @@ class BrowserSmokeTests(unittest.TestCase):
                 data=response.json()
                 if state["station"] is not None:
                     data["ground_stations"].append(deepcopy(state["station"]))
+                data["ground_stations"].extend(deepcopy(list(bulk_registry.values())))
                 route.fulfill(response=response,json=data)
+            elif path==registry+"/bulk-enabled" and route.request.method=="PATCH":
+                value=route.request.post_data_json
+                targets=set(value["station_ids"])
+                changed=[]
+                for record in bulk_registry.values():
+                    if record["id"] in targets and record["enabled"]!=value["enabled"]:
+                        record["enabled"]=value["enabled"]
+                        changed.append(record["id"])
+                route.fulfill(json={"updated_ids":changed})
             elif path==f"{registry}/{station_id}/enabled" and route.request.method=="PATCH":
                 value=route.request.post_data_json
                 assert set(value)=={"enabled"}
@@ -627,6 +692,10 @@ class BrowserSmokeTests(unittest.TestCase):
         panel.get_by_role("button",name="CATALOGUE",exact=True).click()
         search=panel.get_by_label("Station name or ID",exact=True)
         expect(search).to_be_visible()
+        panel.get_by_role("button",name="BROWSE CATALOGUE",exact=True).click()
+        expect(panel.get_by_role("checkbox",name="Select "+name,exact=True)).to_be_visible()
+        panel.get_by_role("checkbox",name="Select "+name,exact=True).check()
+        expect(panel.get_by_text("1 selected",exact=True)).to_be_visible()
         search.fill("outage")
         panel.get_by_role("button",name="SEARCH",exact=True).click()
         expect(panel.get_by_role("alert")).to_contain_text("temporarily unavailable")
@@ -637,6 +706,11 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(panel.get_by_role("button",name="Preview "+name)).to_be_visible()
         panel.get_by_role("button",name="MORE RESULTS").click()
         expect(panel.get_by_role("button",name="Preview "+name)).to_have_count(1)
+        expect(panel.get_by_role("checkbox",name="Select "+name,exact=True)).to_be_checked()
+        panel.get_by_role("checkbox",name="Select QA Missing Height",exact=True).check()
+        expect(panel.get_by_text("2 selected",exact=True)).to_be_visible()
+        panel.get_by_role("button",name="Remove selected QA Missing Height",exact=True).click()
+        expect(panel.get_by_text("1 selected",exact=True)).to_be_visible()
         expect(panel.get_by_text("1 source records could not be used.")).to_be_visible()
         panel.get_by_role("button",name="Preview QA Missing Height").click()
         expect(panel.get_by_role("button",name="IMPORT STATION",exact=True)).to_be_disabled()
@@ -668,7 +742,95 @@ class BrowserSmokeTests(unittest.TestCase):
         panel.get_by_role("button",name="Confirm delete "+name,exact=True).click()
         expect(panel.get_by_role("button",name="Enable "+name,exact=True)).to_have_count(0)
         self.assertIsNone(state["station"])
+        expect(panel.get_by_role("button",name="ADD STATION",exact=True)).to_have_count(0)
+        # Select only loaded rows, even when the provider has additional pages.
+        panel.get_by_role("button",name="CATALOGUE",exact=True).click()
+        panel.get_by_role("button",name="BROWSE CATALOGUE",exact=True).click()
+        panel.get_by_role("button",name="SELECT ALL LISTED (1)",exact=True).click()
+        expect(panel.get_by_text("1 selected",exact=True)).to_be_visible()
+        panel.get_by_label("Catalogue provider",exact=True).select_option("custom")
         expect(panel.get_by_role("button",name="ADD STATION",exact=True)).to_be_visible()
+        expect(panel.get_by_text("1 selected",exact=True)).to_be_visible()
+        panel.get_by_label("Catalogue provider",exact=True).select_option("esa_estrack")
+        panel.get_by_role("button",name="BROWSE CATALOGUE",exact=True).click()
+        panel.get_by_role("button",name="SELECT ALL LISTED (1)",exact=True).click()
+        expect(panel.get_by_text("2 selected",exact=True)).to_be_visible()
+        panel.get_by_role("button",name="PREVIEW SELECTED",exact=True).click()
+        previews=panel.get_by_label("Selected station previews",exact=True)
+        expect(previews).to_contain_text(name)
+        expect(previews).to_contain_text(esa[0]["name"])
+        panel.get_by_role("button",name="IMPORT SELECTED (2)",exact=True).click()
+        confirm=panel.get_by_role("region",name="Confirm bulk import")
+        expect(confirm).to_contain_text("2 definitions will be processed.")
+        confirm.get_by_role("button",name="CANCEL",exact=True).click()
+        self.assertEqual(bulk_requests,[])
+        panel.get_by_role("button",name="IMPORT SELECTED (2)",exact=True).click()
+        confirm.get_by_role("checkbox").check()
+        confirm.get_by_role("button",name="CONFIRM IMPORT",exact=True).click()
+        result=panel.get_by_role("region",name="Bulk import result")
+        expect(result).to_contain_text("2 imported · 0 skipped · 0 failed · 2 total")
+        self.assertEqual(bulk_requests[0],(catalogue+"/import-selected",{"stations":[
+            {"provider":"satnogs","provider_station_id":"39"},
+            {"provider":"esa_estrack","provider_station_id":"39"}],"accept_approximate_height":True}))
+        expect(panel.get_by_text("0 selected",exact=True)).to_be_visible()
+        # The complete provider snapshot is independent of the current search.
+        panel.get_by_label("Station name or ID",exact=True).fill(esa[0]["name"])
+        panel.get_by_role("button",name="SEARCH",exact=True).click()
+        expect(panel.get_by_role("checkbox",name="Select "+esa[0]["name"],exact=True)).to_be_visible()
+        panel.get_by_role("button",name="IMPORT ALL",exact=True).click()
+        expect(confirm).to_contain_text("26 definitions will be processed.")
+        confirm.get_by_role("button",name="CONFIRM IMPORT",exact=True).click()
+        expect(result).to_contain_text("25 imported · 1 skipped · 0 failed · 26 total")
+        self.assertEqual(bulk_requests[1],(catalogue+"/esa_estrack/import-all",
+            {"generation":"esa-fixture","confirm":True,"accept_approximate_height":False}))
+        panel.get_by_role("button",name="MANAGED",exact=True).click()
+        panel.get_by_label("Managed provider",exact=True).select_option("esa_estrack")
+        panel.get_by_label("Activation",exact=True).select_option("disabled")
+        listing=panel.get_by_role("region",name="Registered ground stations")
+        expect(listing.locator(".gs-entry")).to_have_count(25)
+        expect(panel.get_by_text("1–25 / 26 · Page 1/2",exact=True)).to_be_visible()
+        panel.get_by_role("button",name="NEXT",exact=True).click()
+        expect(listing.locator(".gs-entry")).to_have_count(1)
+        expect(listing.get_by_role("button",name="Enable "+esa[-1]["name"],exact=True)).to_be_visible()
+        panel.get_by_label("Search managed stations",exact=True).fill("QA ESTRACK 00")
+        expect(listing.locator(".gs-entry")).to_have_count(1)
+        expect(listing.get_by_role("button",name="Enable "+esa[0]["name"],exact=True)).to_be_visible()
+        panel.get_by_label("Activation",exact=True).select_option("enabled")
+        expect(listing.locator(".gs-entry")).to_have_count(0)
+        # Filtered bulk scope spans all pages, independent of the current page.
+        panel.get_by_label("Search managed stations",exact=True).fill("")
+        panel.get_by_label("Activation",exact=True).select_option("all")
+        panel.get_by_role("button",name="ENABLE ALL",exact=True).click()
+        managed_confirm=panel.get_by_role("region",name="Confirm managed bulk action")
+        expect(managed_confirm).to_contain_text("26 stations (matching filters, all pages)")
+        managed_confirm.get_by_role("button",name="CONFIRM BULK ACTION",exact=True).click()
+        expect(panel.get_by_text("26 station activations changed.",exact=True)).to_be_visible()
+        expect(listing.get_by_role("button",name="Disable "+esa[0]["name"],exact=True)).to_be_visible()
+        assert all(record["enabled"]==(record["provider"]=="esa_estrack") for record in bulk_registry.values())
+        panel.get_by_role("button",name="HIDE ALL VOLUMES",exact=True).click()
+        managed_confirm.get_by_role("button",name="CONFIRM BULK ACTION",exact=True).click()
+        expect(listing.get_by_label("Show volume for "+esa[0]["name"],exact=True)).not_to_be_checked()
+        panel.get_by_role("button",name="NEXT",exact=True).click()
+        expect(listing.get_by_label("Show volume for "+esa[-1]["name"],exact=True)).not_to_be_checked()
+        panel.get_by_role("button",name="SHOW ALL VOLUMES",exact=True).click()
+        managed_confirm.get_by_role("button",name="CONFIRM BULK ACTION",exact=True).click()
+        expect(listing.get_by_label("Show volume for "+esa[-1]["name"],exact=True)).to_be_checked()
+        panel.get_by_role("button",name="DISABLE ALL",exact=True).click()
+        managed_confirm.get_by_role("button",name="CONFIRM BULK ACTION",exact=True).click()
+        expect(listing.get_by_role("button",name="Enable "+esa[-1]["name"],exact=True)).to_be_visible()
+        assert all(not record["enabled"] for record in bulk_registry.values())
+        panel.get_by_label("Bulk scope",exact=True).select_option("all")
+        panel.get_by_role("button",name="ENABLE ALL",exact=True).click()
+        expect(managed_confirm).to_contain_text("all registered, all pages")
+        managed_confirm.get_by_role("button",name="CANCEL",exact=True).click()
+        settings=self._settings("GROUND STATIONS")
+        maintenance=settings.get_by_role("region",name="Ground station catalogue maintenance")
+        expect(maintenance.get_by_text("Stations: 2 · Rejected: 1",exact=True)).to_be_visible()
+        maintenance.get_by_role("button",name="Refresh SatNOGS Network",exact=True).click()
+        expect(maintenance.get_by_text("Refresh requested for 1 catalogue(s).")).to_be_visible()
+        maintenance.get_by_role("button",name="REFRESH ALL CATALOGUES",exact=True).click()
+        expect(maintenance.get_by_role("button",name="REFRESH ALL CATALOGUES",exact=True)).to_be_enabled()
+        self.assertEqual(refreshes,[catalogue+"/satnogs/refresh",catalogue+"/refresh"])
 
     def test_ui_014_ground_station_cones_render_and_persist(self):
         self._open()
@@ -691,12 +853,12 @@ class BrowserSmokeTests(unittest.TestCase):
             slider = panel.get_by_role("slider", name="Maximum slant range (km)", exact=True)
             slider.press("End")
             panel.get_by_role("button", name="SAVE STATION").click()
-            expect(panel.get_by_role("button", name="ADD STATION", exact=True)).to_be_visible()
+            expect(panel.get_by_role("button", name="SAVE STATION", exact=True)).to_have_count(0)
             panel = self._settings("GROUND STATIONS")
             self.page.wait_for_timeout(350)
             panel.get_by_label("Station markers",exact=True).check()
             before = self._capture_globe("cone-off")
-            expect(panel.get_by_text("Only enabled, shown stations can display names, visibility cones or contact lines. Cones and contact lines are independent; hiding a station suspends both without clearing your preferences.", exact=True)).to_be_visible()
+            expect(panel.get_by_text("Only enabled stations can display names, visibility cones or contact lines. Cones and contact lines are independent; disabling a station suspends both without clearing its volume preference. Manage individual volumes in Manager.", exact=True)).to_be_visible()
             panel.get_by_label("Visibility cones", exact=True).check()
             expect(status).to_have_attribute("data-ready", "true", timeout=20000)
             expect(status).not_to_have_attribute("data-vertices", "0")
@@ -708,14 +870,17 @@ class BrowserSmokeTests(unittest.TestCase):
             self.assertTrue(self.context.request.get(station_url).json()["enabled"])
             closed_vertices=int(status.get_attribute("data-vertices"))
             marker=self.page.locator(f".ground-station-marker[data-station-id='{station['id']}']")
-            panel.get_by_label("Show station "+name,exact=True).uncheck()
+            expect(panel.get_by_text("INDIVIDUAL STATION DISPLAY",exact=True)).to_have_count(0)
+            panel=self._gs_manager()
+            panel.get_by_role("button",name="Disable "+name,exact=True).click()
             expect(marker).to_have_count(0)
             expect(status).to_have_attribute("data-vertices","0")
             expect(panel.get_by_label("Show volume for "+name,exact=True)).to_be_checked()
-            self.assertTrue(self.context.request.get(station_url).json()["enabled"])
-            panel.get_by_label("Show station "+name,exact=True).check()
+            self.assertFalse(self.context.request.get(station_url).json()["enabled"])
+            panel.get_by_role("button",name="Enable "+name,exact=True).click()
             expect(marker).to_have_count(1)
             expect(status).to_have_attribute("data-vertices",str(closed_vertices))
+            panel=self._settings("GROUND STATIONS")
             panel.get_by_label("Station markers",exact=True).uncheck()
             expect(marker).to_have_count(0)
             expect(status).to_have_attribute("data-vertices","0")
@@ -733,7 +898,7 @@ class BrowserSmokeTests(unittest.TestCase):
             panel.get_by_role("button",name="Edit "+name).click()
             panel.get_by_label("Custom range (km)",exact=True).fill("35786")
             panel.get_by_role("button",name="SAVE STATION").click()
-            expect(panel.get_by_role("button",name="ADD STATION",exact=True)).to_be_visible()
+            expect(panel.get_by_role("button",name="ADD STATION",exact=True)).to_have_count(0)
             self.assertEqual(self.context.request.get(station_url).json()["max_range_km"],35786)
             panel=self._settings("GROUND STATIONS")
             extent=panel.get_by_role("slider",name="Visibility rendering distance",exact=True)
@@ -742,11 +907,13 @@ class BrowserSmokeTests(unittest.TestCase):
             expect(extent).to_have_value("10000")
             self.assertEqual(self.context.request.get(station_url).json()["max_range_km"],35786)
             # A hidden volume must not alter operational activation.
+            panel=self._gs_manager()
             panel.get_by_label("Show volume for " + name, exact=True).uncheck()
             expect(status).to_have_attribute("data-vertices", "0")
             self.assertTrue(self.context.request.get(station_url).json()["enabled"])
             panel.get_by_label("Show volume for " + name, exact=True).check()
             expect(status).not_to_have_attribute("data-vertices", "0")
+            panel=self._settings("GROUND STATIONS")
             opacity=panel.get_by_role("slider",name="Volume opacity",exact=True)
             opacity.press("Home")
             opacity.press("ArrowRight")
@@ -775,7 +942,7 @@ class BrowserSmokeTests(unittest.TestCase):
             elevation = panel.get_by_role("slider", name="Minimum elevation (°)", exact=True)
             elevation.press("End")
             panel.get_by_role("button", name="SAVE STATION").click()
-            expect(panel.get_by_role("button", name="ADD STATION", exact=True)).to_be_visible()
+            expect(panel.get_by_role("button", name="SAVE STATION", exact=True)).to_have_count(0)
             self.assertEqual(self.context.request.get(station_url).json()["min_elevation_deg"], 90)
             self.assertEqual(self.context.request.get(station_url).json()["max_range_km"], 35786)
             expect(status).to_have_attribute("data-vertices", "16")
@@ -783,9 +950,9 @@ class BrowserSmokeTests(unittest.TestCase):
             expect(status).to_have_attribute("data-vertices", "0")
             panel.get_by_role("button", name="Enable " + name, exact=True).click()
             expect(status).not_to_have_attribute("data-vertices", "0")
-            panel = self._settings("GROUND STATIONS")
+            panel = self._gs_manager()
             panel.get_by_label("Show volume for " + name, exact=True).uncheck()
-            panel.get_by_label("Show station "+name,exact=True).uncheck()
+            panel.get_by_role("button",name="Disable "+name,exact=True).click()
             expect(marker).to_have_count(0)
             expect(status).to_have_attribute("data-vertices", "0")
             expect(self.page.locator("footer")).to_contain_text("SETTINGS SAVED", timeout=15000)
@@ -793,10 +960,11 @@ class BrowserSmokeTests(unittest.TestCase):
             expect(self.page.locator("footer")).to_contain_text("API ONLINE", timeout=45000)
             panel = self._settings("GROUND STATIONS")
             expect(panel.get_by_label("Visibility cones", exact=True)).to_be_checked()
+            panel=self._gs_manager()
             expect(panel.get_by_label("Show volume for " + name, exact=True)).not_to_be_checked()
-            expect(panel.get_by_label("Show station "+name,exact=True)).not_to_be_checked()
+            expect(panel.get_by_role("button",name="Enable "+name,exact=True)).to_be_visible()
             expect(marker).to_have_count(0)
-            panel.get_by_label("Show station "+name,exact=True).check()
+            panel.get_by_role("button",name="Enable "+name,exact=True).click()
             expect(marker).to_have_count(1)
             expect(status).to_have_attribute("data-vertices", "0")
             panel.get_by_label("Show volume for " + name, exact=True).check()
@@ -806,7 +974,7 @@ class BrowserSmokeTests(unittest.TestCase):
             expect(panel.get_by_label("Custom range (km)",exact=True)).to_have_value("35786")
             panel.get_by_label("Nominal range mode",exact=True).select_option("unlimited")
             panel.get_by_role("button",name="SAVE STATION").click()
-            expect(panel.get_by_role("button",name="ADD STATION",exact=True)).to_be_visible()
+            expect(panel.get_by_role("button",name="ADD STATION",exact=True)).to_have_count(0)
             self.assertIsNone(self.context.request.get(station_url).json()["max_range_km"])
             expect(status).to_have_attribute("data-ready", "true", timeout=20000)
             panel = self._settings("GROUND STATIONS")
@@ -946,7 +1114,7 @@ class BrowserSmokeTests(unittest.TestCase):
                 position_requests.append(request.url)
         self.page.on("request",observe)
         try:
-            for index,enabled in enumerate([True,True,False]):
+            for index,enabled in enumerate([True,False,False]):
                 created=self.context.request.post(BASE_URL+"/api/v1/ground-stations",data={
                     "name":"QA-LIVE-"+str(index)+"-"+uuid.uuid4().hex[:8],
                     "latitude_deg":position["lat_deg"],"longitude_deg":position["lon_deg"],
@@ -962,7 +1130,7 @@ class BrowserSmokeTests(unittest.TestCase):
             settings=self.context.request.get(BASE_URL+"/api/v1/settings").json()
             settings["map"]["time_scale"]=1
             settings["orbit"]["path"]["mode"]="orbit"
-            settings["map"]["ground_station_hidden_marker_ids"]=[stations[1]["id"]]
+            settings["map"]["ground_station_hidden_marker_ids"]=[stations[0]["id"]]  # legacy preference must not hide an enabled station
             self.assertEqual(self.context.request.put(BASE_URL+"/api/v1/settings",data=settings).status,200)
             self._open()
             panel=self._settings("GROUND STATIONS")
@@ -999,12 +1167,14 @@ class BrowserSmokeTests(unittest.TestCase):
             expect(self.page.locator("[data-layer='ground-station-cones']")).not_to_have_attribute("data-vertices","0")
             panel.get_by_label("Visibility cones",exact=True).uncheck()
             expect(status).to_have_attribute("data-links","1")
-            panel.get_by_label("Show station "+stations[0]["name"],exact=True).uncheck()
+            panel=self._gs_manager()
+            panel.get_by_role("button",name="Disable "+stations[0]["name"],exact=True).click()
             expect(status).to_have_attribute("data-links","0")
             count=len(requests)
             self.page.wait_for_timeout(1200)
             self.assertEqual(len(requests),count,"Hidden stations still requested for contacts")
-            panel.get_by_label("Show station "+stations[0]["name"],exact=True).check()
+            panel.get_by_role("button",name="Enable "+stations[0]["name"],exact=True).click()
+            panel=self._settings("GROUND STATIONS")
             expect(status).to_have_attribute("data-links","1",timeout=30000)
             panel.get_by_label("Station markers",exact=True).uncheck()
             expect(status).to_have_attribute("data-links","0")
