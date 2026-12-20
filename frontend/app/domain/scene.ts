@@ -116,6 +116,15 @@ export function globeRadiusPixels(zoom: number, latitude = 0) {
   return worldSize / (2 * Math.PI * Math.max(0.08, latitudeScale));
 }
 
+// Compact views need a lower camera zoom, not a cropped full-size Earth.
+export const ANALYSIS_MIN_ZOOM = -2;
+export function analysisViewportZoom(width: number, height: number, latitude = INITIAL_VIEW.center[1]) {
+  const diameter = 0.70 * Math.min(width, height);
+  if (!Number.isFinite(diameter) || diameter <= 0) return INITIAL_VIEW.zoom;
+  const zoom = Math.log2(diameter / (2 * globeRadiusPixels(0, latitude)));
+  return Math.max(ANALYSIS_MIN_ZOOM, Math.min(INITIAL_VIEW.zoom, zoom));
+}
+
 export function dot(left: Vector3, right: Vector3) {
   return left.x * right.x + left.y * right.y + left.z * right.z;
 }
