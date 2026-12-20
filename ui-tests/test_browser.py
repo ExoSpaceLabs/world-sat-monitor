@@ -1511,6 +1511,8 @@ vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
             window.__analysisCanvas = document.querySelector("[data-layer='globe-map'] canvas.maplibregl-canvas");
             window.__analysisWidth = window.__analysisCanvas.width;
         }""")
+        coordinates = self.page.locator(".coordinates")
+        expect(coordinates).to_contain_text(re.compile(r"Z1[.][34]"))
         nav = self.page.get_by_role("navigation", name="Workspace", exact=True)
         nav.get_by_role("link", name="Analysis", exact=True).click()
         expect(self.page).to_have_url(re.compile(r"/analysis/?$"))
@@ -1524,6 +1526,23 @@ vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
             const canvas = document.querySelector("[data-layer='globe-map'] canvas.maplibregl-canvas");
             return canvas === window.__analysisCanvas && canvas.width > 0 && canvas.width < window.__analysisWidth;
         }""")
+        # The same canvas now needs a smaller zoom, not merely a smaller box.
+        expect(coordinates).to_contain_text(re.compile(r"Z-?0[.]\d"), timeout=15000)
+        fitted = float(re.search(r"Z(-?[0-9.]+)", coordinates.inner_text()).group(1))
+        canvas.hover(position={"x": 100, "y": 100})
+        for _ in range(3):
+            self.page.mouse.wheel(0, -600)
+        self.page.wait_for_function(
+            """fit => {
+                const m = document.querySelector('.coordinates')?.textContent?.match(/Z(-?[0-9.]+)/);
+                return m && Number(m[1]) > fit + 0.5;
+            }""", arg=fitted, timeout=15000)
+        self.page.get_by_role("button", name="Reset globe camera").click()
+        self.page.wait_for_function(
+            """fit => {
+                const m = document.querySelector('.coordinates')?.textContent?.match(/Z(-?[0-9.]+)/);
+                return m && Math.abs(Number(m[1]) - fit) < 0.11;
+            }""", arg=fitted, timeout=15000)
         nav.get_by_role("link", name="Globe", exact=True).click()
         expect(self.page).to_have_url(BASE_URL + "/")
         expect(nav.get_by_role("link", name="Globe", exact=True)).to_have_attribute("aria-current", "page")
@@ -1532,6 +1551,7 @@ vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
             const canvas = document.querySelector("[data-layer='globe-map'] canvas.maplibregl-canvas");
             return canvas === window.__analysisCanvas && canvas.width === window.__analysisWidth;
         }""")
+        expect(coordinates).to_contain_text(re.compile(r"Z1[.][34]"), timeout=15000)
         self.page.goto(BASE_URL + "/analysis", wait_until="domcontentloaded")
         expect(self.page.locator("footer")).to_contain_text("API ONLINE", timeout=45000)
         expect(self.page.locator("footer")).to_contain_text("MAP READY", timeout=45000)
@@ -1540,6 +1560,7 @@ vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
         expect(canvas).to_be_visible()
         expect(about).to_have_count(1)
         expect(about).to_be_visible()
+        expect(coordinates).to_contain_text(re.compile(r"Z-?0[.]\d"), timeout=15000)
         about.click()
         expect(self.page.get_by_label("About WorldSat Monitor", exact=True)).to_be_visible()
         self.page.get_by_role("button", name="Close about panel", exact=True).click()
