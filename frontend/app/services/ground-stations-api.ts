@@ -1,7 +1,7 @@
 import type {GroundStation, GroundStationInput} from "../domain/ground-station";
 
 const ROOT = "/api/v1/ground-stations";
-async function request<T>(path = "", method = "GET", data?: GroundStationInput | {enabled:boolean}): Promise<T> {
+async function request<T>(path = "", method = "GET", data?: GroundStationInput | {enabled:boolean;station_ids?:number[]}): Promise<T> {
   const res = await fetch(ROOT+path,{method,cache:"no-store",headers:{"Content-Type":"application/json"},
     body:data===undefined?undefined:JSON.stringify(data)});
   if (!res.ok) {
@@ -17,3 +17,7 @@ export function saveGroundStation(value: GroundStationInput,id?:number) {
 export function deleteGroundStation(id:number) { return request<void>("/"+id,"DELETE"); }
 
 export function setGroundStationEnabled(id:number,enabled:boolean) { return request<GroundStation>("/"+id+"/enabled","PATCH",{enabled}); }
+
+export function setGroundStationsEnabled(stationIds:number[],enabled:boolean) {
+  return request<{updated_ids:number[]}>("/bulk-enabled","PATCH",{station_ids:stationIds,enabled});
+}

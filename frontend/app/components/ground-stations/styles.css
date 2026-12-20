@@ -48,3 +48,10 @@
 .gs-catalogue-settings>button{margin-top:8px;width:100%}
 
 .gs-bulk-progress{display:grid;gap:6px}.gs-bulk-progress progress{width:100%;height:12px;accent-color:#59c8db}.gs-bulk-progress p{margin:0;color:#a6cbd6}
+
+.gs-provider-select,.gs-managed-filters label,.gs-managed-bulk label{display:grid;gap:4px;color:#93acb6;font:10px ui-monospace,monospace}
+.gs-provider-select select,.gs-managed-filters input,.gs-managed-filters select,.gs-managed-bulk select{width:100%;min-width:0;box-sizing:border-box;border:1px solid var(--line);background:#06131b;color:var(--ink);padding:7px;font:12px ui-monospace,monospace}
+.gs-managed-filters{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 14px}.gs-managed-filters label:first-child{grid-column:1/-1}
+.gs-managed-bulk{display:grid;gap:7px;padding:0 14px 10px}.gs-managed-bulk-actions{display:grid;grid-template-columns:1fr 1fr;gap:5px}.gs-managed-bulk p{margin:0;color:#a6cbd6;font:10px ui-monospace,monospace}
+.gs-managed-pagination{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px 14px;border-top:1px solid var(--line);color:#93acb6;font:10px ui-monospace,monospace}.gs-managed-pagination span{text-align:center;min-width:0;overflow-wrap:anywhere}
+.gs-catalogue .gs-manager-editor{padding:0}

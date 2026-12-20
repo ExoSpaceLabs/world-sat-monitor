@@ -1,6 +1,8 @@
 """Ground-station registry; no orbital propagation or RF link claims."""
 from __future__ import annotations
 
+from typing import Annotated
+
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -55,6 +57,23 @@ def create_ground_station(value: GroundStationInput):
 class GroundStationActivation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: bool = Field(strict=True)
+
+
+class GroundStationBulkActivation(GroundStationActivation):
+    station_ids: list[Annotated[int, Field(strict=True, gt=0, le=9007199254740991)]] = Field(min_length=1, max_length=20000)
+
+
+@router.patch("/bulk-enabled")
+def set_ground_stations_enabled(value: GroundStationBulkActivation):
+    # One atomic update of the confirmed snapshot of registry IDs.
+    # No provider-owned field is touched, including for custom/provider mixtures.
+    ids = list(dict.fromkeys(value.station_ids))
+    with connect() as connection:
+        rows = connection.execute(
+            "UPDATE ground_stations SET enabled=%s, updated_at=NOW() "
+            "WHERE id=ANY(%s::bigint[]) AND enabled IS DISTINCT FROM %s RETURNING id",
+            (value.enabled, ids, value.enabled)).fetchall()
+    return {"updated_ids": sorted(row["id"] for row in rows)}
 
 
 @router.put("/{station_id}")

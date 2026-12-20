@@ -49,6 +49,22 @@ try:
     assert enabled.json()["name"]==definition["name"]
     assert client.patch("/api/v1/ground-stations/9223372036854775807/enabled",json={"enabled":True}).status_code==404
 
+    # Mixed-origin bulk activation touches only explicitly confirmed IDs.
+    bulk="/api/v1/ground-stations/bulk-enabled"
+    before_provider=client.get(url).json()
+    disabled=client.patch(bulk,json={"station_ids":[custom_id,station_id,station_id],"enabled":False})
+    assert disabled.status_code==200 and set(disabled.json()["updated_ids"])=={custom_id,station_id},disabled.text
+    for target in (custom_id,station_id):
+        assert not client.get(f"/api/v1/ground-stations/{target}").json()["enabled"]
+    assert client.patch(bulk,json={"station_ids":[custom_id,station_id],"enabled":False}).json()=={"updated_ids":[]}
+    enabled=client.patch(bulk,json={"station_ids":[station_id],"enabled":True})
+    assert enabled.json()=={"updated_ids":[station_id]} and not client.get(f"/api/v1/ground-stations/{custom_id}").json()["enabled"]
+    after_provider=client.get(url).json()
+    assert {k:v for k,v in before_provider.items() if k not in ("enabled","updated_at")}=={k:v for k,v in after_provider.items() if k not in ("enabled","updated_at")}
+    for bad in ({"station_ids":[],"enabled":True},{"station_ids":[True],"enabled":True},{"station_ids":[station_id],"enabled":True,"altitude_m":0}):
+        assert client.patch(bulk,json=bad).status_code==422
+    assert client.patch(bulk,json={"station_ids":[9007199254740991],"enabled":False}).json()=={"updated_ids":[]}
+
     # Later metadata-only refresh does not change physical contact identity.
     key = station_geometry_key(geometry_from_row(first))
     with connect() as connection:

@@ -1,12 +1,12 @@
 "use client";
-import {useEffect,useRef,useState,type FormEvent} from "react";
+import {useEffect,useRef,useState,type FormEvent,type ReactNode} from "react";
 import type {GroundStation} from "../../domain/ground-station";
 import {catalogueProviders,searchCatalogue,importCatalogueStation,catalogueStatus,importSelected,importAll,type BulkResult,type BulkProgress,type CatalogueProvider,type CatalogueStation} from "../../services/ground-station-catalogue-api";
 import {CatalogueSourceDetails} from "./CatalogueSourceDetails";
 
 const identity=(s:{provider?:string|null;provider_station_id?:string|null})=>JSON.stringify([s.provider,s.provider_station_id]);
-type Props={stations:GroundStation[];loaded:boolean;onSaved:(s:GroundStation)=>void;onImportBusy:(busy:boolean)=>void;onRefresh:()=>void};
-export function GroundStationCatalogue({stations,loaded,onSaved,onImportBusy,onRefresh}:Props){
+type Props={customEntry:ReactNode;customBusy:boolean;stations:GroundStation[];loaded:boolean;onSaved:(s:GroundStation)=>void;onImportBusy:(busy:boolean)=>void;onRefresh:()=>void};
+export function GroundStationCatalogue({stations,loaded,onSaved,onImportBusy,onRefresh,customEntry,customBusy}:Props){
   const [providers,setProviders]=useState<CatalogueProvider[]>([]);
   const [provider,setProvider]=useState("");
   const [capability,setCapability]=useState<"loading"|"ready"|"error">("loading");
@@ -42,14 +42,14 @@ export function GroundStationCatalogue({stations,loaded,onSaved,onImportBusy,onR
     const controller=new AbortController();
     catalogueProviders(controller.signal).then(data=>{
       if(controller.signal.aborted)return;
-      setProviders(data.providers);setProvider(data.providers[0]?.name??"");
+      setProviders(data.providers);setProvider(current=>current||data.providers[0]?.name||"custom");
       setReason(data.reason??"No external ground station catalogues available.");setCapability("ready");
-    }).catch(err=>{if(!controller.signal.aborted){setReason(String(err instanceof Error?err.message:err));setCapability("error");}});
+    }).catch(err=>{if(!controller.signal.aborted){setReason(String(err instanceof Error?err.message:err));setCapability("error");setProvider(current=>current||"custom");}});
     return()=>controller.abort();
   },[attempt]);
   const clear=()=>{requestRef.current?.abort();setSearching(false);setSearched("");setResults([]);setCursor(null);setRejected(0);setSelected(null);setAccepted(false);setHasSearched(false);setError("");setNotice("");};
   const search=async(append:boolean)=>{
-    if(!provider||importLock.current||(append&&!cursor))return;
+    if(!provider||provider==="custom"||importLock.current||(append&&!cursor))return;
     requestRef.current?.abort();
     const controller=new AbortController();requestRef.current=controller;
     const term=append?searched:query.trim();
@@ -74,7 +74,7 @@ export function GroundStationCatalogue({stations,loaded,onSaved,onImportBusy,onR
   const existing=new Set(stations.filter(s=>s.origin==="provider").map(identity));
   const approximate=chosen?.altitude_policy==="reported_height_approximation";
   const add=async()=>{
-    if(!chosen||!chosen.importable||!loaded||importLock.current||existing.has(identity(chosen))||(approximate&&!accepted))return;
+    if(!chosen||!chosen.importable||!loaded||customBusy||importLock.current||existing.has(identity(chosen))||(approximate&&!accepted))return;
     importLock.current=true;setImporting(true);onImportBusy(true);setError("");setNotice("");
     try{
       const saved=await importCatalogueStation(chosen.provider,chosen.provider_station_id,accepted);
@@ -85,7 +85,7 @@ export function GroundStationCatalogue({stations,loaded,onSaved,onImportBusy,onR
   };
   const bulkSupported=providers.some(p=>p.bulk_import);
   const beginBulk=async(mode:"selected"|"all")=>{
-    if(importLock.current||!loaded)return;
+    if(importLock.current||customBusy||!loaded)return;
     setError("");setBulkAccepted(false);setBulkResult(null);setBulkProgress(null);setNotice("");
     if(mode==="selected"){setConfirmation({mode,count:selection.size});return;}
     importLock.current=true;setImporting(true);onImportBusy(true);
@@ -113,13 +113,14 @@ export function GroundStationCatalogue({stations,loaded,onSaved,onImportBusy,onR
     {capability==="loading"&&<p role="status">Loading catalogue providers…</p>}
     {capability==="error"&&<div role="alert">{reason} <button type="button" onClick={()=>{setCapability("loading");setAttempt(n=>n+1);}}>RETRY</button></div>}
     {capability==="ready"&&!providers.length&&<p role="status">{reason}</p>}
-    {capability==="ready"&&providers.length>0&&<>
-      <form className="gs-catalogue-search" onSubmit={submit}>
-        <label>Catalogue provider<select aria-label="Catalogue provider" value={provider} disabled={importing||!!confirmation} onChange={e=>{clear();setConfirmation(null);setQuery("");setPickerOpen(false);setProvider(e.target.value);}}>{providers.map(p=><option key={p.name} value={p.name}>{p.label}</option>)}</select></label>
+    {capability!=="loading"&&<label className="gs-provider-select">Catalogue provider<select aria-label="Catalogue provider" value={provider} disabled={importing||!!confirmation||customBusy} onChange={e=>{clear();setConfirmation(null);setQuery("");setPickerOpen(false);setProvider(e.target.value);}}>{providers.map(p=><option key={p.name} value={p.name}>{p.label}</option>)}<option value="custom">Custom</option></select></label>}
+    {provider==="custom"&&!confirmation&&!importing&&customEntry}
+    {capability==="ready"&&providers.length>0&&(provider!=="custom"||selection.size>0||!!bulkResult||!!confirmation||!!error)&&<>
+      {provider!=="custom"&&<form className="gs-catalogue-search" onSubmit={submit}>
         <label>Station name or ID<input value={query} maxLength={128} disabled={importing||!!confirmation} placeholder="Leave empty to browse" onChange={e=>{requestRef.current?.abort();setSearching(false);setQuery(e.target.value);setResults([]);setCursor(null);setHasSearched(false);setSelected(null);setAccepted(false);setRejected(0);setError("");}}/></label>
         <button type="submit" disabled={searching||importing||!!confirmation}>SEARCH</button>
         <button type="button" aria-expanded={pickerOpen} aria-controls="gs-catalogue-picker" disabled={importing||!!confirmation} onClick={()=>{if(pickerOpen){setPickerOpen(false);return;}setPickerOpen(true);if(!hasSearched)void search(false);}}>{pickerOpen?"CLOSE CATALOGUE":"BROWSE CATALOGUE"}</button>
-      </form>
+      </form>}
       {searching&&<p role="status">Searching catalogue…</p>}
       {error&&<div role="alert" className="sat-manager-error">{error}</div>}
       {notice&&<p role="status">{notice}</p>}
@@ -133,7 +134,7 @@ export function GroundStationCatalogue({stations,loaded,onSaved,onImportBusy,onR
       {cursor&&<button type="button" disabled={searching||importing||!!confirmation} onClick={()=>void search(true)}>MORE RESULTS</button>}</div>}
       <div className="gs-selection-summary"><span>{selection.size} selected</span><button type="button" disabled={importing||!!confirmation||!selection.size} onClick={()=>setSelection(new Map())}>CLEAR SELECTION</button></div>
       {selection.size>0&&<div className="gs-selected-list" aria-label="Selected stations">{Array.from(selection.values()).map(s=><div className="gs-entry" key={identity(s)}><div>{s.name}<small>{s.provider.toUpperCase()} · ID {s.provider_station_id}</small></div><button type="button" disabled={importing} onClick={()=>{setSelected(identity(s));setAccepted(false);}} aria-label={`Inspect selected ${s.name}`}>PREVIEW</button><button type="button" disabled={importing||!!confirmation} onClick={()=>toggleSelection(s)} aria-label={`Remove selected ${s.name}`}>REMOVE</button></div>)}</div>}
-      {bulkSupported&&<div className="gs-bulk-actions"><button type="button" disabled={!loaded||importing||!!confirmation||!selection.size} onClick={()=>void beginBulk("selected")}>IMPORT SELECTED ({selection.size})</button><button type="button" disabled={!loaded||importing||!!confirmation||!providers.find(p=>p.name===provider)?.bulk_import} onClick={()=>void beginBulk("all")}>IMPORT ALL</button></div>}
+      {bulkSupported&&<div className="gs-bulk-actions"><button type="button" disabled={!loaded||importing||customBusy||!!confirmation||!selection.size} onClick={()=>void beginBulk("selected")}>IMPORT SELECTED ({selection.size})</button>{provider!=="custom"&&<button type="button" disabled={!loaded||importing||customBusy||!!confirmation||!providers.find(p=>p.name===provider)?.bulk_import} onClick={()=>void beginBulk("all")}>IMPORT ALL</button>}</div>}
       {selection.size>0&&<><button type="button" aria-expanded={showPreviews} onClick={()=>setShowPreviews(v=>!v)}>{showPreviews?"HIDE SELECTED PREVIEWS":"PREVIEW SELECTED"}</button>{showPreviews&&<div className="gs-selected-list" aria-label="Selected station previews">{Array.from(selection.values()).map(s=><details key={identity(s)} open={selection.size<=10}><summary>{s.name} · {s.provider}</summary><p>{s.latitude_deg}°, {s.longitude_deg}° · Height {s.altitude_m??"Unavailable"} m</p><p>Elevation: {s.min_elevation_deg??"Unspecified"} · Range: {s.max_range_km??"Unspecified"}</p><CatalogueSourceDetails source={s.source_metadata} fetchedAt={s.fetched_at}/></details>)}</div>}</>}
       {confirmation&&<section className="gs-catalogue-preview" aria-label="Confirm bulk import"><h3>Confirm {confirmation.mode==="all"?"entire "+provider+" catalogue":"selected stations"} import</h3><p>{confirmation.count.toLocaleString()} definitions will be processed. Existing identities are skipped; new stations remain inactive.</p><label className="gs-toggle"><input type="checkbox" checked={bulkAccepted} disabled={importing} onChange={e=>setBulkAccepted(e.target.checked)}/>Accept approximate geometric heights (source datum unknown). Otherwise affected stations are skipped.</label><button type="button" disabled={importing} onClick={()=>void executeBulk()}>{importing?"IMPORTING…":"CONFIRM IMPORT"}</button><button type="button" disabled={importing} onClick={()=>setConfirmation(null)}>CANCEL</button>{importing&&<div className="gs-bulk-progress"><progress aria-label="Bulk import progress" max={bulkProgress?.total||confirmation.count||1} value={bulkProgress?.processed??0}/><p role="status">{bulkProgress?`${bulkProgress.processed.toLocaleString()} / ${bulkProgress.total.toLocaleString()} processed · ${bulkProgress.imported.toLocaleString()} imported · ${bulkProgress.skipped.toLocaleString()} skipped · ${bulkProgress.failed.toLocaleString()} failed`:"Preparing catalogue import…"}</p></div>}</section>}
       {bulkResult&&<section className="gs-catalogue-preview" aria-label="Bulk import result"><p role="status">{bulkResult.imported} imported · {bulkResult.skipped} skipped · {bulkResult.failed} failed · {bulkResult.total} total</p><details><summary>Outcome details</summary><div className="gs-selected-list">{bulkResult.outcomes.map(o=><div key={identity(o)}>{o.provider} · {o.provider_station_id}: {o.status}{o.reason?" ("+o.reason+")":""}</div>)}</div></details></section>}
@@ -148,7 +149,7 @@ export function GroundStationCatalogue({stations,loaded,onSaved,onImportBusy,onR
         <p className="gs-note">Geometric visibility only. These parameters do not guarantee RF communication.</p>
         {approximate&&chosen.importable&&!existing.has(identity(chosen))&&<label className="gs-toggle"><input type="checkbox" checked={accepted} disabled={importing} onChange={e=>setAccepted(e.target.checked)}/>Accept approximate geometric height (source datum unknown)</label>}
         {!chosen.importable&&<p role="status">Import unavailable: required height is missing.</p>}
-        <button type="button" disabled={!loaded||importing||!!confirmation||!chosen.importable||existing.has(identity(chosen))||(approximate&&!accepted)} onClick={()=>void add()}>{importing?"IMPORTING…":existing.has(identity(chosen))?"ALREADY IMPORTED":"IMPORT STATION"}</button>
+        <button type="button" disabled={!loaded||importing||customBusy||!!confirmation||!chosen.importable||existing.has(identity(chosen))||(approximate&&!accepted)} onClick={()=>void add()}>{importing?"IMPORTING…":existing.has(identity(chosen))?"ALREADY IMPORTED":"IMPORT STATION"}</button>
       </section>}
     </>}
   </section>;
