@@ -1,8 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import {AnalysisWorkspace} from "../analysis/AnalysisWorkspace";
-import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties} from "react";
+import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent} from "react";
 import {anchorSimulationClock, simulationTimeAt, matchesCursorTime, DEFAULT_ANALYSIS_WINDOW_HOURS, type AnalysisWindowHours, type SimulationClock} from "../../domain/analysis-time";
 import {SpaceBackground} from "../background/SpaceBackground";
 import {DayNightLayer, type ShadowDebugState} from "../day-night/DayNightLayer";
@@ -88,7 +87,7 @@ function BasemapCredit({basemap}: {basemap: Basemap}) {
   return <>Tiles © <a href="https://www.esri.com/" target="_blank" rel="noreferrer">Esri</a> & providers</>;
 }
 
-export function WorldSatMonitor({workspace = "globe"}: {workspace?: "globe" | "analysis"}) {
+export function WorldSatMonitor({workspace = "globe", onNavigate}: {workspace?: "globe" | "analysis"; onNavigate: (workspace: "globe" | "analysis") => void}) {
   const [resetKey, setResetKey] = useState(0);
   const [timeResetKey, setTimeResetKey] = useState(0);
   const [timeScale, setTimeScale] = useState(1);
@@ -597,6 +596,14 @@ export function WorldSatMonitor({workspace = "globe"}: {workspace?: "globe" | "a
     setObjectsOpen(false); setGroupsOpen(false); setDetailsOpen(false);
     setSatelliteManagerOpen(false); setSettingsOpen(false);
   };
+  const handleWorkspaceClick = (event: MouseEvent<HTMLAnchorElement>, next: "globe" | "analysis") => {
+    // Preserve native open-in-new-tab and modified-click behavior.
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (next === workspace) return;
+    closeWorkspacePanels();
+    onNavigate(next);
+  };
   const analysis = workspace === "analysis";
 
   return (
@@ -604,8 +611,8 @@ export function WorldSatMonitor({workspace = "globe"}: {workspace?: "globe" | "a
       <header className="topbar">
         <div className="brand"><span className="brand-mark"/><div><strong>WORLDSAT</strong><small>MISSION MONITOR</small></div></div>
         <nav className="workspace-navigation" aria-label="Workspace">
-          <Link href="/" aria-current={!analysis ? "page" : undefined} onClick={analysis ? closeWorkspacePanels : undefined}>Globe</Link>
-          <Link href="/analysis" aria-current={analysis ? "page" : undefined} onClick={!analysis ? closeWorkspacePanels : undefined}>Analysis</Link>
+          <a href="/" aria-current={!analysis ? "page" : undefined} onClick={event => handleWorkspaceClick(event, "globe")}>Globe</a>
+          <a href="/analysis" aria-current={analysis ? "page" : undefined} onClick={event => handleWorkspaceClick(event, "analysis")}>Analysis</a>
         </nav>
         <div className="topbar-actions">
           <div className="system-state"><span className={apiState === "online" ? "online" : ""}/> {displayTarget.kind === "group" ? "GROUP DISPLAY" : satelliteIsMock ? "MOCK DATA" : "PROPAGATED DATA"} <b data-simulation-utc={now === INITIAL_UTC ? undefined : now.toISOString()} title={now === INITIAL_UTC ? undefined : now.toISOString()}>UTC {now === INITIAL_UTC ? "--:--:--" : now.toISOString().slice(11, 19)}{isPaused ? " · PAUSED" : ""}</b></div>
