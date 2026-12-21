@@ -23,7 +23,8 @@ SHARDS = {
         "test_ui_015_street_with_mixed_visibility_volumes_and_restart",
         "test_ui_016_contact_api_persisted_ecef_snapshot",
         "test_ui_021_analysis_workspace_navigation",
-        "test_ui_022_analysis_shared_time_cursor"
+        "test_ui_022_analysis_shared_time_cursor",
+        "test_ui_023_analysis_backend_contact_timeline"
     ],
     "volumes": [
         "test_ui_003_basemap_button_changes_rendered_pixels",
