@@ -174,7 +174,8 @@ export function WorldSatMonitor({workspace = "globe"}: {workspace?: "globe" | "a
   const getSimulationTimeMs = useCallback(() => simulationTimeAt(simulationClockRef.current, Date.now()), []);
   useEffect(() => {
     if (workspace === "analysis" && analysisCenterMs === null && now !== INITIAL_UTC) {
-      setAnalysisCenterMs(now.getTime());
+      const timer = window.setTimeout(() => setAnalysisCenterMs(center => center ?? now.getTime()), 0);
+      return () => window.clearTimeout(timer);
     }
   }, [workspace, analysisCenterMs, now]);
   const [shadowDebug, setShadowDebug] = useState<ShadowDebugState>({ready: false, triangleCount: 0});
@@ -370,7 +371,6 @@ export function WorldSatMonitor({workspace = "globe"}: {workspace?: "globe" | "a
     const controller = new AbortController();
     const current = () => !controller.signal.aborted && seekRevision === seekRevisionRef.current;
     let inFlight = false, settled = false;
-    setSnapshotStatus("loading");
     const refresh = async () => {
       if (!current() || inFlight || (isPaused && settled)) return;
       inFlight = true;
@@ -398,7 +398,7 @@ export function WorldSatMonitor({workspace = "globe"}: {workspace?: "globe" | "a
         }
       } finally { inFlight = false; }
     };
-    const initial = window.setTimeout(() => void refresh(), seekRevision > 0 || isPaused ? SEEK_DEBOUNCE_MS : 0);
+    const initial = window.setTimeout(() => {setSnapshotStatus("loading"); void refresh();}, seekRevision > 0 || isPaused ? SEEK_DEBOUNCE_MS : 0);
     const interval = window.setInterval(refresh, isPaused ? PAUSED_RETRY_MS : appSettings.orbit.position_update_ms);
     return () => { controller.abort(); window.clearTimeout(initial); window.clearInterval(interval); };
   }, [appSettings.orbit.position_update_ms, displayedSatelliteNoradId, settingsLoaded, seekRevision, isPaused]);
@@ -433,7 +433,6 @@ export function WorldSatMonitor({workspace = "globe"}: {workspace?: "globe" | "a
     const controller = new AbortController();
     const current = () => !controller.signal.aborted && seekRevision === seekRevisionRef.current;
     let inFlight = false, settled = false;
-    setSnapshotStatus("loading");
     const refresh = async () => {
       if (!current() || inFlight || (isPaused && settled)) return;
       inFlight = true;
@@ -452,7 +451,7 @@ export function WorldSatMonitor({workspace = "globe"}: {workspace?: "globe" | "a
         if (current()) {setGroupPositions([]);setGroupContactFrame(null);setSnapshotStatus("unavailable");}
       } finally { inFlight = false; }
     };
-    const initial = window.setTimeout(() => void refresh(), seekRevision > 0 || isPaused ? SEEK_DEBOUNCE_MS : 0);
+    const initial = window.setTimeout(() => {setSnapshotStatus("loading"); void refresh();}, seekRevision > 0 || isPaused ? SEEK_DEBOUNCE_MS : 0);
     const interval = window.setInterval(refresh, isPaused ? PAUSED_RETRY_MS : appSettings.group_orbit.position_update_ms);
     return () => { controller.abort(); window.clearTimeout(initial); window.clearInterval(interval); };
   }, [appSettings.group_orbit.position_update_ms, displayedGroupId, settingsLoaded, seekRevision, isPaused]);
