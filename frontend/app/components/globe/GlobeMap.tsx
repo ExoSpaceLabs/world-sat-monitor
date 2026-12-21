@@ -2,6 +2,7 @@
 
 import {useEffect, useRef} from "react";
 import type {ReactNode} from "react";
+import {simulationRotationDelta} from "../../domain/analysis-time";
 import type {Map as MapLibreMap} from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
@@ -34,7 +35,7 @@ type GlobeMapProps = {
   themeBaseColor: string;
   themeContrast: number;
   timeResetKey: number;
-  timeScale: number;
+  getSimulationTimeMs: () => number;
   onMapSession: (session: MapSession | null) => void;
   onMapState: (state: MapState) => void;
   onOrientationChange: (orientation: SceneOrientation) => void;
@@ -85,7 +86,7 @@ export function GlobeMap({
   themeBaseColor,
   themeContrast,
   timeResetKey,
-  timeScale,
+  getSimulationTimeMs,
   onMapSession,
   onMapState,
   onOrientationChange,
@@ -102,14 +103,15 @@ export function GlobeMap({
   const fallbackActiveRef = useRef(false);
   const styleTransitionRef = useRef(true);
   const followRef = useRef(followSatellite);
-  const timeScaleRef = useRef(timeScale);
+  const clockReaderRef = useRef(getSimulationTimeMs);
+  const previousSimulationMsRef = useRef<number | null>(null);
   const earthRotationRef = useRef(0);
   const appliedMapRotationRef = useRef(0);
   const pendingMapRotationRef = useRef(0);
   const callbacksRef = useRef({onMapSession, onMapState, onOrientationChange, onRotationChange});
 
   useEffect(() => { followRef.current = followSatellite; }, [followSatellite]);
-  useEffect(() => { timeScaleRef.current = timeScale; }, [timeScale]);
+  useEffect(() => { clockReaderRef.current = getSimulationTimeMs; }, [getSimulationTimeMs]);
   useEffect(() => {
     callbacksRef.current = {onMapSession, onMapState, onOrientationChange, onRotationChange};
   }, [onMapSession, onMapState, onOrientationChange, onRotationChange]);
@@ -129,7 +131,6 @@ export function GlobeMap({
     let disposed = false;
     let map: MapLibreMap | null = null;
     let animationFrame = 0;
-    let lastFrame = performance.now();
     let lastOrientationReport = 0;
     let cameraLockedToEarth = false;
     let lastRotationReason: RotationReason | null = null;
@@ -263,10 +264,12 @@ export function GlobeMap({
         window.clearTimeout(wheelReleaseTimer);
       };
 
-      const rotate = (timestamp: number) => {
+      const rotate = () => {
         if (!map || disposed) return;
-        const elapsedSeconds = Math.min((timestamp - lastFrame) / 1000, 0.1);
-        lastFrame = timestamp;
+        // Read the same clock that controls UTC, solar state and backend requests.
+        const simulationMs = clockReaderRef.current();
+        const previousMs = previousSimulationMsRef.current ?? simulationMs;
+        previousSimulationMsRef.current = simulationMs;
         cameraLockedToEarth = shouldLockCameraToEarth({
           followSatellite: followRef.current,
           zoom: map.getZoom(),
@@ -286,12 +289,10 @@ export function GlobeMap({
           callbacksRef.current.onRotationChange(true, reason);
         }
 
-        const rotationDelta = ROTATION_DEGREES_PER_SECOND
-          * elapsedSeconds
-          * Math.max(0, timeScaleRef.current);
+        const rotationDelta = simulationRotationDelta(previousMs, simulationMs, ROTATION_DEGREES_PER_SECOND);
         earthRotationRef.current += rotationDelta;
 
-        if (!styleTransitionRef.current && earthMovesUnderCamera && rotationDelta !== 0) {
+        if (!styleTransitionRef.current && earthMovesUnderCamera && (rotationDelta !== 0 || pendingMapRotationRef.current !== 0)) {
           if (userInteracting || map.isMoving()) {
             pendingMapRotationRef.current += rotationDelta;
           } else {
@@ -321,6 +322,7 @@ export function GlobeMap({
       map?.remove();
       mapRef.current = null;
       maplibreRef.current = null;
+      previousSimulationMsRef.current = null;
     };
   }, [settingsReady]);
 
@@ -401,6 +403,7 @@ export function GlobeMap({
         center: [center.lng + appliedMapRotationRef.current, center.lat],
       });
     }
+    previousSimulationMsRef.current = clockReaderRef.current();
     earthRotationRef.current = 0;
     appliedMapRotationRef.current = 0;
     pendingMapRotationRef.current = 0;
