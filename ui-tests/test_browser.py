@@ -1624,6 +1624,14 @@ vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
         }""", arg=closeup, timeout=15000)
         nav.get_by_role("link", name="Analysis", exact=True).click()
         expect(self.page).to_have_url(re.compile(r"/analysis/?$"))
+        # History navigation also uses the retained scene; no document remount.
+        self.page.evaluate("history.back()")
+        expect(self.page).to_have_url(BASE_URL + "/")
+        expect(nav.get_by_role("link", name="Globe", exact=True)).to_have_attribute("aria-current", "page")
+        self.page.evaluate("history.forward()")
+        expect(self.page).to_have_url(re.compile(r"/analysis/?$"))
+        expect(nav.get_by_role("link", name="Analysis", exact=True)).to_have_attribute("aria-current", "page")
+        self.assertTrue(self.page.evaluate("""() => window.__analysisCanvas === document.querySelector("[data-layer='globe-map'] canvas.maplibregl-canvas")"""))
         # Scaled scene remains interactive; zoom gestures change the same camera.
         canvas.hover(position={"x": 50, "y": 70})
         for _ in range(2):
