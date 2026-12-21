@@ -611,6 +611,7 @@ export function WorldSatMonitor({workspace = "globe", onNavigate}: {workspace?: 
       <header className="topbar">
         <div className="brand"><span className="brand-mark"/><div><strong>WORLDSAT</strong><small>MISSION MONITOR</small></div></div>
         <nav className="workspace-navigation" aria-label="Workspace">
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- persistent workspace uses same-document history, not a server route transition. */}
           <a href="/" aria-current={!analysis ? "page" : undefined} onClick={event => handleWorkspaceClick(event, "globe")}>Globe</a>
           <a href="/analysis" aria-current={analysis ? "page" : undefined} onClick={event => handleWorkspaceClick(event, "analysis")}>Analysis</a>
         </nav>
