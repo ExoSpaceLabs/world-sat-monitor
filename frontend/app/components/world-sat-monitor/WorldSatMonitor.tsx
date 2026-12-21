@@ -98,6 +98,8 @@ export function WorldSatMonitor({workspace = "globe", onNavigate}: {workspace?: 
   const [snapshotStatus, setSnapshotStatus] = useState<SnapshotStatus>("loading");
   const [analysisCenterMs, setAnalysisCenterMs] = useState<number | null>(null);
   const [analysisHours, setAnalysisHours] = useState<AnalysisWindowHours>(DEFAULT_ANALYSIS_WINDOW_HOURS);
+  const [analysisSatelliteId,setAnalysisSatelliteId]=useState<number|null>(null);
+  const [analysisStationId,setAnalysisStationId]=useState<number|null>(null);
   const [miniatureCollapsed, setMiniatureCollapsed] = useState(false);
   const [miniatureSize, setMiniatureSize] = useState({width:30,height:32});
   const miniatureDraggingRef = useRef(false);
@@ -174,6 +176,8 @@ export function WorldSatMonitor({workspace = "globe", onNavigate}: {workspace?: 
   const [groupPositions, setGroupPositions] = useState<GroupPosition[]>([]);
   const [singleContactFrame,setSingleContactFrame]=useState<(ContactRenderFrame&{noradId:string})|null>(null);
   const [groupContactFrame,setGroupContactFrame]=useState<(ContactRenderFrame&{groupId:number})|null>(null);
+  const [analysisSingleFrame,setAnalysisSingleFrame]=useState<(ContactRenderFrame&{noradId:string})|null>(null);
+  const [analysisGroupFrame,setAnalysisGroupFrame]=useState<(ContactRenderFrame&{groupId:number})|null>(null);
   const [selectedNoradId, setSelectedNoradId] = useState(MOCK_SATELLITE.norad);
   const [satellite, setSatellite] = useState<Satellite>(MOCK_SATELLITE);
   const [satelliteTrack, setSatelliteTrack] = useState<SatelliteTrackPoint[]>([]);
@@ -417,7 +421,9 @@ export function WorldSatMonitor({workspace = "globe", onNavigate}: {workspace?: 
         if (!current()) return;
         if (isPaused && !matchesCursorTime(result.stateTime, at.getTime())) throw new Error("Position does not cover the frozen cursor");
         setSatellite(result.satellite);
-        setSingleContactFrame({at:result.stateTime,objects:[{id:result.satelliteId,runId:result.runId,target:result.positionEcef}],noradId:displayedSatelliteNoradId});
+        const frame={at:result.stateTime,objects:[{id:result.satelliteId,runId:result.runId,target:result.positionEcef}],noradId:displayedSatelliteNoradId};
+        setSingleContactFrame(frame);
+        if(result.runId) setAnalysisSingleFrame(frame);
         setSatelliteIsMock(result.isMock);
         setPositionInterpolated(result.interpolated);
         setPositionReady(true);
@@ -480,7 +486,9 @@ export function WorldSatMonitor({workspace = "globe", onNavigate}: {workspace?: 
         const positions = isPaused ? response.filter(p=>p.position && matchesCursorTime(p.state_time,at.getTime())) : response;
         setGroupPositions(positions);
         const first=positions.find(p=>p.position&&p.satellite.norad_id&&p.state_time&&p.source);
-        setGroupContactFrame(first?.state_time?{at:first.state_time,groupId:displayedGroupId,objects:positions.filter(p=>p.position&&p.satellite.norad_id&&p.state_time===first.state_time&&p.source).map(p=>({id:p.satellite.id,runId:p.source!.run_id,target:ecefTarget(p.position)}))}:null);
+        const frame=first?.state_time?{at:first.state_time,groupId:displayedGroupId,objects:positions.filter(p=>p.position&&p.satellite.norad_id&&p.state_time===first.state_time&&p.source).map(p=>({id:p.satellite.id,runId:p.source!.run_id,target:ecefTarget(p.position)}))}:null;
+        setGroupContactFrame(frame);
+        if(frame?.objects.some(o=>o.runId!==null))setAnalysisGroupFrame(frame);
         settled = positions.some(p=>Boolean(p.position));
         setSnapshotStatus(settled ? "ready" : "unavailable");
         setApiState("online");
@@ -628,6 +636,7 @@ export function WorldSatMonitor({workspace = "globe", onNavigate}: {workspace?: 
   const visibleGroupPositions = displayTarget.kind === "group" ? groupPositions : [];
   const contactFrame=displayTarget.kind==="satellite"?(selectedPositionReady&&singleContactFrame?.noradId===displayedSatelliteNoradId?singleContactFrame:null):(visibleGroupPositions.length&&groupContactFrame?.groupId===displayedGroupId?groupContactFrame:null);
   const placement=contactPlacement(displayTarget.kind,appSettings.orbit.path.mode,appSettings.group_orbit.marker_placement);
+  const analysisFrame=displayTarget.kind==="satellite"?(analysisSingleFrame?.noradId===displayedSatelliteNoradId?analysisSingleFrame:null):(analysisGroupFrame?.groupId===displayedGroupId?analysisGroupFrame:null);
   const contactDisplay=useLiveContacts(shownGroundStations,contactFrame,settingsLoaded&&appSettings.map.ground_stations_visible&&appSettings.map.ground_station_contacts_visible);
   const listPanelOpen = objectsOpen || groupsOpen;
   const closeWorkspacePanels = () => {
@@ -700,6 +709,10 @@ export function WorldSatMonitor({workspace = "globe", onNavigate}: {workspace?: 
           groupCoverage={displayTarget.kind === "group" ? {ready:visibleGroupPositions.filter(p=>p.position).length,total:displayedGroup?.member_count ?? null} : null}
           miniatureCollapsed={miniatureCollapsed}
           onToggleMiniature={()=>setMiniatureCollapsed(value=>!value)}
+          timelineFrame={analysisFrame} stations={groundStations} stationsLoaded={groundStationsLoaded&&!groundStationsError}
+          satelliteNames={managedSatellites.map(s=>({id:s.id,name:s.name}))}
+          selectedTimelineSatellite={analysisSatelliteId} onTimelineSatellite={setAnalysisSatelliteId}
+          selectedTimelineStation={analysisStationId} onTimelineStation={setAnalysisStationId}
           stationCounts={groundStationsLoaded && !groundStationsError ? {managed: groundStations.length, enabled: groundStations.filter(station => station.enabled).length} : null} stationError={Boolean(groundStationsError)}/>}
         {scene.debug && <aside className="debug-overlay" data-layer="debug-overlay" aria-label="Scene debug telemetry"><strong>SCENE DEBUG</strong><dl><div><dt>SIM UTC</dt><dd>{now.toISOString()}</dd></div><div><dt>DISPLAY MODE</dt><dd>{displayTarget.kind.toUpperCase()}</dd></div><div><dt>TIME SCALE</dt><dd>{timeScale}×</dd></div><div><dt>EARTH ROT</dt><dd>{orientation.earthRotationDegrees.toFixed(3)}°</dd></div><div><dt>CAMERA FRAME</dt><dd>{orientation.cameraLockedToEarth ? "EARTH-LOCKED" : "INERTIAL"}</dd></div><div><dt>MAP PROJECTION</dt><dd>{mapProjection.toUpperCase()}</dd></div><div><dt>SUBSOLAR LON</dt><dd>{solarState.longitude.toFixed(3)}°</dd></div><div><dt>SUN RA (ECI)</dt><dd>{solarState.rightAscension.toFixed(3)}°</dd></div><div><dt>CAMERA / SUN Δ</dt><dd>{cameraSunDelta.toFixed(3)}°</dd></div><div><dt>SHADOW RENDER</dt><dd className={shadowDebug.ready ? "ok" : "bad"}>{shadowDebug.ready ? "READY" : "MISSING"}</dd></div><div><dt>SHADOW MESH</dt><dd>{shadowDebug.triangleCount} TRIANGLES</dd></div><div><dt>ORBIT RENDER</dt><dd className={displayTarget.kind === "group" || orbitDebug.ready ? "ok" : "bad"}>{displayTarget.kind === "group" ? `GROUP ${appSettings.group_orbit.marker_placement.toUpperCase()}` : orbitDebug.ready ? "READY" : "MISSING"}</dd></div><div><dt>ORBIT SHADER</dt><dd>{displayTarget.kind === "group" ? "N/A" : orbitDebug.shaderVariant.toUpperCase()}</dd></div><div><dt>ORBIT VERTICES</dt><dd>{displayTarget.kind === "group" ? "N/A" : `${orbitDebug.historyVertices} H · ${orbitDebug.predictionVertices} P · ${orbitDebug.headingVertices} V`}</dd></div><div><dt>ORBIT ERROR</dt><dd className={orbitDebug.error ? "bad" : ""}>{displayTarget.kind === "group" ? "--" : orbitDebug.error ?? "--"}</dd></div><div><dt>SAT ALTITUDE</dt><dd>{displayTarget.kind === "group" ? "--" : `${satellite.altitude.toFixed(1)} km · ${(altitudeRatio * 100).toFixed(2)}% R⊕`}</dd></div><div><dt>GROUP MARKERS</dt><dd>{visibleGroupPositions.length}</dd></div><div><dt>PATH POINTS</dt><dd>{pathActive ? satelliteTrack.length : 0}</dd></div><div><dt>PATH STEP</dt><dd>{pathActive && effectivePathResolution ? `${effectivePathResolution} s` : "--"}</dd></div></dl></aside>}
         {settingsOpen&&<SettingsPanel tab={settingsTab} onTab={setSettingsTab} onClose={()=>setSettingsOpen(false)}>

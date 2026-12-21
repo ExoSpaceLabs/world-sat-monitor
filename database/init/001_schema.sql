@@ -85,3 +85,11 @@ CREATE TABLE IF NOT EXISTS contact_products (
 );
 CREATE INDEX IF NOT EXISTS ix_contact_products_station ON contact_products(station_id,run_id);
 CREATE INDEX IF NOT EXISTS ix_contact_products_cleanup ON contact_products(updated_at);
+
+CREATE TABLE IF NOT EXISTS contact_analysis_leases (
+    run_id UUID NOT NULL REFERENCES propagation_runs(id) ON DELETE CASCADE,
+    station_id BIGINT NOT NULL REFERENCES ground_stations(id) ON DELETE CASCADE,
+    expires_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (run_id,station_id)
+);
+CREATE INDEX IF NOT EXISTS ix_contact_analysis_leases_expiry ON contact_analysis_leases(expires_at);

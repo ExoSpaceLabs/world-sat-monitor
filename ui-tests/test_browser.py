@@ -1581,7 +1581,7 @@ vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
         expect(self.page).to_have_url(re.compile(r"/analysis/?$"))
         expect(nav.get_by_role("link", name="Analysis", exact=True)).to_have_attribute("aria-current", "page")
         expect(self.page.get_by_role("region", name="Orbital analysis", exact=True)).to_be_visible()
-        expect(self.page.get_by_text("Contact prediction data is not connected yet.", exact=True)).to_be_visible()
+        expect(self.page.get_by_role("region", name="Geometric contact timeline", exact=True)).to_be_visible()
         expect(canvas).to_have_count(1)
         expect(about).to_have_count(1)
         expect(about).to_be_visible()
@@ -1779,4 +1779,43 @@ vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
         self.page.get_by_role("button", name="Current UTC", exact=True).click()
         self.page.wait_for_function("""() => Math.abs(Date.parse(document.querySelector('[data-simulation-utc]')?.dataset.simulationUtc) - Date.now()) < 4000""")
         expect(snapshot).to_have_text(re.compile(r"^(Synthetic|Propagated) orbital position available$"), timeout=45000)
-        expect(self.page.get_by_text("Contact prediction data is not connected yet.", exact=True)).to_be_visible()
+        expect(self.page.get_by_role("region", name="Geometric contact timeline", exact=True)).to_be_visible()
+
+    def test_ui_023_analysis_backend_contact_timeline(self):
+        """Actual backend contact products create selectable visibility intervals."""
+        if TARGET=="sites":
+            self.skipTest("Sites explicitly does not support contact products")
+        self._open()
+        state=self.context.request.get(BASE_URL+"/api/v1/satellites/999999999/position").json()
+        position=state["position"]
+        name="QA-TIMELINE-"+uuid.uuid4().hex[:8]
+        created=self.context.request.post(BASE_URL+"/api/v1/ground-stations",data={
+            "name":name,"latitude_deg":position["lat_deg"],"longitude_deg":position["lon_deg"],
+            "altitude_m":0,"min_elevation_deg":0,"max_range_km":None,"enabled":True})
+        self.assertEqual(created.status,201,created.text())
+        station_id=created.json()["id"]
+        try:
+            settings=self.context.request.get(BASE_URL+"/api/v1/settings").json()
+            settings["map"]["ground_stations_visible"]=False
+            self.assertEqual(self.context.request.put(BASE_URL+"/api/v1/settings",data=settings).status,200)
+            self._open()
+            nav=self.page.get_by_role("navigation", name="Workspace", exact=True)
+            nav.get_by_role("link", name="Analysis", exact=True).click()
+            timeline=self.page.get_by_role("region",name="Geometric contact timeline",exact=True)
+            expect(timeline).to_be_visible()
+            station_select=timeline.get_by_label("Contact timeline station",exact=True)
+            expect(station_select.locator("option",has_text=name)).to_have_count(1,timeout=30000)
+            station_select.select_option(str(station_id))
+            row=timeline.locator(f'[data-timeline-station="{station_id}"]')
+            expect(row).to_have_attribute("data-timeline-status","ready",timeout=90000)
+            expect(row).to_contain_text("synthetic fixture")
+            visible=row.get_by_role("button",name=re.compile("Visibility "+name))
+            expect(visible.first).to_be_visible(timeout=30000)
+            visible.first.click()
+            expect(self.page.get_by_role("region",name="Selected contact interval",exact=True)).to_contain_text("not RF-verified")
+            expect(self.page.get_by_role("button",name="Resume simulation",exact=True)).to_be_visible()
+            nav.get_by_role("link",name="Globe",exact=True).click()
+            nav.get_by_role("link",name="Analysis",exact=True).click()
+            expect(station_select).to_have_value(str(station_id))
+        finally:
+            self.context.request.delete(BASE_URL+"/api/v1/ground-stations/"+str(station_id))

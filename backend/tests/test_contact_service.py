@@ -24,9 +24,20 @@ class ContactServiceTests(TestCase):
                 self.assertTrue(scope.visible)
                 self.assertFalse(hasattr(scope, "hidden_ids"))
             path.write_text(json.dumps({"map":{"ground_stations_visible":False}}))
-            with patch("app.contact_service.connect") as connect:
+            with patch("app.contact_service.connect") as connect, \
+                 patch("app.contact_service.select_station_geometries",return_value={}) as stations, \
+                 patch("app.contact_service.claim_next_product",return_value=None) as claim:
+                guard=connect.return_value.__enter__.return_value
+                guard.execute.return_value.fetchone.side_effect=[{"locked":True},{"active":True}]
                 self.assertFalse(run_contact_once(path))
-                connect.assert_not_called()
+                claim.assert_called_once_with(guard,{},live_visible=False)
+                stations.assert_called_once_with(guard)
+                guard.execute.return_value.fetchone.side_effect=[{"locked":True},{"active":False}]
+                claim.reset_mock()
+                stations.reset_mock()
+                self.assertFalse(run_contact_once(path))
+                claim.assert_not_called()
+                stations.assert_not_called()
 
     def test_malformed_scope_fails_closed(self):
         with TemporaryDirectory() as temporary:

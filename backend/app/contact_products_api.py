@@ -1,4 +1,4 @@
-"""Read-only precomputed contact products. No trajectory scan or evaluation."""
+"""Read-only contact products and bounded analysis demand; no numerical work in API handlers."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from .config import settings
 from .contact_intervals import ALGORITHM_VERSION, station_geometry_key
-from .contact_store import geometry_from_row, admitted_satellite_ids, MAX_CONTACT_SATELLITES
+from .contact_store import geometry_from_row, admitted_satellite_ids, MAX_CONTACT_SATELLITES, ANALYSIS_LEASE_SECONDS
 from .db import connect
 from .ground_station_contacts_api import Id, MAX_STATIONS, MAX_SATELLITES, MAX_PAIRS
 from .provider_resilience import source_freshness
@@ -145,3 +145,28 @@ def contact_admission():
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         ids=admitted_satellite_ids(connection)
     return {"max_monitored_satellites":MAX_CONTACT_SATELLITES,"satellite_ids":ids}
+
+@router.post("/analysis-demand")
+def contact_analysis_demand(value: ProductSelection):
+    """Renew bounded, short-lived analysis demand without evaluating geometry.
+
+    The read-only products endpoint remains unchanged. Only the exact current
+    run of one admitted satellite and enabled stations can be scheduled.
+    """
+    if len(value.runs) != 1:
+        raise HTTPException(422, "analysis demand requires one satellite")
+    run = value.runs[0]
+    with connect() as connection:
+        if run.satellite_id not in set(admitted_satellite_ids(connection)):
+            return {"leased_pairs": 0, "lease_seconds": ANALYSIS_LEASE_SECONDS}
+        result = connection.execute("""
+            INSERT INTO contact_analysis_leases(run_id,station_id,expires_at)
+            SELECT pr.id,gs.id,NOW()+(%s*INTERVAL '1 second')
+            FROM propagation_runs pr
+            JOIN satellite_current_state scs ON scs.source_run_id=pr.id AND scs.satellite_id=pr.satellite_id
+            CROSS JOIN ground_stations gs
+            WHERE pr.id=%s AND pr.satellite_id=%s AND pr.status='completed'
+              AND gs.enabled AND gs.id=ANY(%s::bigint[])
+            ON CONFLICT(run_id,station_id) DO UPDATE SET expires_at=EXCLUDED.expires_at
+        """, (ANALYSIS_LEASE_SECONDS,run.run_id,run.satellite_id,value.station_ids))
+        return {"leased_pairs": result.rowcount, "lease_seconds": ANALYSIS_LEASE_SECONDS}

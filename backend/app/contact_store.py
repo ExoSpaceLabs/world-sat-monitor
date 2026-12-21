@@ -19,6 +19,7 @@ from .ground_station_visibility import StationGeometry
 # Different from the schema-migration lock. Only contact workers acquire this.
 CONTACT_WORKER_LOCK = 781024620014
 MAX_CONTACT_SATELLITES = 1000
+ANALYSIS_LEASE_SECONDS = 60
 # Global admission, not a per-request limit. Individually monitored objects
 # have priority over display-leased group members; stable IDs break ties.
 REQUESTED_SATELLITES = f"""
@@ -71,7 +72,7 @@ def _scope_arrays(stations: dict[int, StationGeometry]):
     return list(stations), [station_geometry_key(s) for s in stations.values()]
 
 
-def claim_next_product(connection, stations: dict[int, StationGeometry]) -> dict[str, Any] | None:
+def claim_next_product(connection, stations: dict[int, StationGeometry], *, live_visible: bool = True) -> dict[str, Any] | None:
     """Claim at most one current monitored run / eligible station pair.
 
     Missing rows are implicit pending. A superseded or hidden pair is not
@@ -91,13 +92,14 @@ def claim_next_product(connection, stations: dict[int, StationGeometry]) -> dict
         JOIN satellite_current_state scs ON scs.satellite_id=req.id
         JOIN propagation_runs pr ON pr.id=scs.source_run_id AND pr.status='completed'
         CROSS JOIN eligible e
+        LEFT JOIN contact_analysis_leases a ON a.run_id=pr.id AND a.station_id=e.station_id AND a.expires_at>NOW()
         LEFT JOIN contact_products p ON p.run_id=pr.id AND p.station_id=e.station_id
             AND p.geometry_key=e.geometry_key AND p.algorithm_version=%s
-        WHERE (p.run_id IS NULL OR p.status='running'
+        WHERE (%s OR a.run_id IS NOT NULL) AND (p.run_id IS NULL OR p.status='running'
                OR (p.status='error' AND p.retry_at <= NOW()))
-        ORDER BY (p.run_id IS NOT NULL), pr.generated_at DESC, pr.id, e.station_id
+        ORDER BY (a.run_id IS NULL), (p.run_id IS NOT NULL), pr.generated_at DESC, pr.id, e.station_id
         LIMIT 1
-    """, (ids, keys, ALGORITHM_VERSION)).fetchone()
+    """, (ids, keys, ALGORITHM_VERSION, live_visible)).fetchone()
     if row is None:
         return None
     key = ProductKey(row["run_id"], row["station_id"], row["geometry_key"])
@@ -115,7 +117,7 @@ def claim_next_product(connection, stations: dict[int, StationGeometry]) -> dict
     return {**row, "key": key, "attempts": claimed["attempts"]}
 
 
-def product_still_requested(connection, key: ProductKey) -> bool:
+def product_still_requested(connection, key: ProductKey, *, live_visible: bool = True) -> bool:
     row = connection.execute(f"""
         WITH requested AS ({REQUESTED_SATELLITES})
         SELECT gs.latitude_deg,gs.longitude_deg,gs.altitude_m,gs.min_elevation_deg,
@@ -124,8 +126,10 @@ def product_still_requested(connection, key: ProductKey) -> bool:
         JOIN propagation_runs pr ON pr.id=%s AND pr.status='completed'
         JOIN satellite_current_state scs ON scs.source_run_id=pr.id
         JOIN requested req ON req.id=scs.satellite_id
-        WHERE gs.id=%s AND gs.enabled
-    """, (key.run_id, key.station_id)).fetchone()
+        WHERE gs.id=%s AND gs.enabled AND (%s OR EXISTS (
+            SELECT 1 FROM contact_analysis_leases a WHERE a.run_id=pr.id AND a.station_id=gs.id AND a.expires_at>NOW()
+        ))
+    """, (key.run_id, key.station_id, live_visible)).fetchone()
     return row is not None and station_geometry_key(geometry_from_row(row)) == key.geometry_key
 
 
@@ -186,4 +190,9 @@ def prune_contact_products(connection, retention_hours: int, batch_size: int,
         )
         DELETE FROM contact_products p USING obsolete o WHERE p.ctid=o.ctid
     """, (ids, keys, cutoff, ALGORITHM_VERSION, batch_size))
+    connection.execute("""
+        DELETE FROM contact_analysis_leases WHERE ctid IN (
+          SELECT ctid FROM contact_analysis_leases WHERE expires_at<=NOW() ORDER BY expires_at LIMIT %s
+        )
+    """, (batch_size,))
     return max(0, result.rowcount)
