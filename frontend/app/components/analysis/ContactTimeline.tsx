@@ -26,7 +26,7 @@ export function ContactTimeline({stations,stationsLoaded,frame,names,selectedSat
   const station=enabled.find(s=>s.id===selectedStation);
   const scopeStations=station?[station]:enabled.length<=MAX_ROWS?enabled:[];
   const queryFrame=frame&&satellite?{...frame,objects:[satellite]}:null;
-  const data=useLiveContacts(scopeStations,queryFrame,scopeStations.length>0&&Boolean(queryFrame));
+  const data=useLiveContacts(scopeStations,queryFrame,scopeStations.length>0&&Boolean(queryFrame),true);
   const [wallTime,setWallTime]=useState(0);
   useEffect(()=>{
     const tick=()=>setWallTime(Date.now());
