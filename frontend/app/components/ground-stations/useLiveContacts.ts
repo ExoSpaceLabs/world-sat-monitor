@@ -54,7 +54,7 @@ export function useLiveContacts(stations:GroundStation[],frame:ContactRenderFram
     async function refresh(){
       if(controller.signal.aborted)return;
       if(request.station_ids.length>(capability?.max_stations??200)||request.runs.length>(capability?.max_monitored_satellites??1000)){
-        setResult(old=>({scope,products:old?.products??null,message:"Contact selection exceeds runtime budget; reduce shown stations."}));
+        setResult(old=>({scope,products:old?.scope===scope?old.products:null,message:"Contact selection exceeds runtime budget; reduce shown stations."}));
         return;
       }
       try{
@@ -70,7 +70,7 @@ export function useLiveContacts(stations:GroundStation[],frame:ContactRenderFram
         if(productNeedsRefresh(products))later(PENDING_REFRESH_MS);
       }catch(error){
         if(controller.signal.aborted)return;
-        setResult(old=>({scope,products:old?.products??null,message:error instanceof Error?error.message:String(error)}));
+        setResult(old=>({scope,products:old?.scope===scope?old.products:null,message:error instanceof Error?error.message:String(error)}));
         later(ERROR_REFRESH_MS);
       }
     }
@@ -88,5 +88,5 @@ export function useLiveContacts(stations:GroundStation[],frame:ContactRenderFram
   const suffix=excluded?` · ${excluded} displayed satellites outside contact allocation (global max ${limit})`:"";
   const message=!enabled?"Disabled":!stations.length?"No shown stations":!capability?"Checking capability":!capability.available?capability.reason??"Unavailable":admissionError?"Contact allocation unavailable: "+admissionError:!admission?"Loading contact allocation":!scope?("No admitted orbital state"+suffix):!current?"Loading contact products"+suffix:current.message||
     `${lines.length} geometric contact${lines.length===1?"":"s"}${pending?` · ${pending} products pending`:""}${unavailable?` · ${unavailable} unavailable`:""}${lines.some(l=>l.synthetic)?" · synthetic fixture included":""}${suffix}`;
-  return {lines,message,active};
+  return {lines,message,active,products:current?.products??null,productError:current?.message??admissionError,capability,admission,scope};
 }
