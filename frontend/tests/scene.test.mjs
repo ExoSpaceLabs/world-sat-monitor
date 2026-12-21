@@ -2,8 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  ANALYSIS_MIN_ZOOM,
-  analysisViewportZoom,
   AUTO_ROTATION_MAX_ZOOM,
   CAMERA_LOCK_MIN_ZOOM,
   ROTATION_DEGREES_PER_SECOND,
@@ -11,6 +9,7 @@ import {
   createCameraFrame,
   directionFromCoordinates,
   globeRadiusPixels,
+  fitSceneViewport,
   inertialCameraLongitude,
   shouldAutoRotate,
   shouldLockCameraToEarth,
@@ -83,14 +82,10 @@ test("camera frame locks at close zoom while Earth rotation remains continuous",
   assert.equal(shouldLockCameraToEarth({followSatellite: false, zoom: AUTO_ROTATION_MAX_ZOOM}), true);
 });
 
-test("analysis camera fits the smaller viewport dimension and preserves main zoom cap", () => {
-  for (const [width, height, latitude] of [[360, 240, 18], [240, 360, 18], [500, 300, 60]]) {
-    const zoom = analysisViewportZoom(width, height, latitude);
-    assert.ok(zoom < 1.35);
-    assert.ok(zoom >= ANALYSIS_MIN_ZOOM);
-    assert.ok(2 * globeRadiusPixels(zoom, latitude) <= 0.70 * Math.min(width, height) + 1e-8);
-  }
-  assert.equal(analysisViewportZoom(3000, 3000), 1.35);
-  assert.equal(analysisViewportZoom(360, 240), analysisViewportZoom(240, 360));
-  assert.equal(analysisViewportZoom(0, 240), 1.35);
+test("analysis scene contains the full logical viewport without changing its aspect ratio", () => {
+  assert.deepEqual(fitSceneViewport(1200, 800, 360, 240), {scale: 0.3, x: 0, y: 0});
+  assert.deepEqual(fitSceneViewport(1200, 800, 300, 240), {scale: 0.25, x: 0, y: 20});
+  assert.deepEqual(fitSceneViewport(1200, 800, 600, 200), {scale: 0.25, x: 150, y: 0});
+  assert.equal(fitSceneViewport(0, 800, 300, 240), null);
+  assert.equal(fitSceneViewport(1200, 800, NaN, 240), null);
 });
