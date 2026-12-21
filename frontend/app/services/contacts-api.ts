@@ -36,3 +36,5 @@ export async function getBoundedContactProducts(value:ContactProductRequest,sign
     throw error;
   }
 }
+
+export const requestContactAnalysis=(value:ContactProductRequest,signal:AbortSignal)=>request<{leased_pairs:number;lease_seconds:number}>("analysis-demand",signal,value);
