@@ -1,9 +1,11 @@
 from datetime import datetime,timedelta,timezone
 from unittest import TestCase
+from unittest.mock import patch
+from fastapi import HTTPException
 from uuid import uuid4
 
 from pydantic import ValidationError
-from app.contact_products_api import ProductSelection,run_provenance
+from app.contact_products_api import ProductSelection,run_provenance,contact_analysis_demand
 from app.config import settings
 
 
@@ -28,3 +30,15 @@ class ProductReadTests(TestCase):
         self.assertEqual(run_provenance(row,source["valid_until"])["freshness"],"stale")
         self.assertIsNone(run_provenance(dict(row,is_mock=True),now)["valid_until"])
         self.assertEqual(run_provenance(dict(row,element_epoch=None),now)["freshness"],"unknown")
+
+    def test_analysis_demand_only_one_admitted_satellite(self):
+        value=ProductSelection(station_ids=[1],runs=[{"satellite_id":1,"run_id":str(uuid4())},{"satellite_id":2,"run_id":str(uuid4())}])
+        with self.assertRaises(HTTPException) as error, patch("app.contact_products_api.connect") as connect:
+            contact_analysis_demand(value)
+        self.assertEqual(error.exception.status_code,422)
+        connect.assert_not_called()
+        value=ProductSelection(station_ids=[1],runs=[{"satellite_id":1,"run_id":str(uuid4())}])
+        with patch("app.contact_products_api.connect") as connect, patch("app.contact_products_api.admitted_satellite_ids",return_value=[]):
+            connection=connect.return_value.__enter__.return_value
+            self.assertEqual(contact_analysis_demand(value)["leased_pairs"],0)
+            connection.execute.assert_not_called()
