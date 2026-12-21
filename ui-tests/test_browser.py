@@ -1677,6 +1677,22 @@ vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
         clock = self.page.locator("[data-simulation-utc]")
         expect(slider).to_be_enabled(timeout=15000)
         self.page.get_by_label("Timeline window", exact=True).select_option("1")
+        # Pause must not unmount the already-rendered orbit or clear its vertices.
+        self.page.wait_for_function("""() => {
+            const scene=document.querySelector('[data-layer="workspace-scene"]');
+            return Number(scene?.dataset.orbitVertices)>0 && !!scene.querySelector('.satellite-marker');
+        }""", timeout=45000)
+        self.page.evaluate("""() => {
+            const scene=document.querySelector('[data-layer="workspace-scene"]');
+            window.__pauseMarker=scene.querySelector('.satellite-marker');
+            window.__pauseDrops=0;
+            window.__pauseObserver=new MutationObserver(records=>{
+                if (Number(scene.dataset.orbitVertices)<=0 || !scene.contains(window.__pauseMarker) ||
+                    records.some(r=>r.type==='attributes' && r.attributeName==='data-orbit-vertices' && Number(r.oldValue)<=0))
+                    window.__pauseDrops++;
+            });
+            window.__pauseObserver.observe(scene,{subtree:true,childList:true,attributes:true,attributeFilter:['data-orbit-vertices'],attributeOldValue:true});
+        }""")
         self.page.get_by_role("button", name="Pause simulation", exact=True).click()
         expect(self.page.get_by_role("button", name="Resume simulation", exact=True)).to_be_visible()
         expect(snapshot).to_have_text(re.compile(r"^(Synthetic|Propagated) orbital position available$"), timeout=45000)
@@ -1684,6 +1700,7 @@ vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
         expect(clock).to_have_attribute("data-simulation-utc", initial)
         self.page.wait_for_timeout(1200)
         expect(cursor).to_have_text(initial)
+        self.assertEqual(self.page.evaluate("""() => {window.__pauseObserver.disconnect();return window.__pauseDrops;}"""),0,"Pause discarded the visible orbit geometry or marker")
 
         # Seek to a near-future timestamp, requiring the actual backend request.
         with self.page.expect_request(lambda req: "/api/v1/satellites/999999999/position?" in req.url, timeout=15000) as captured:
