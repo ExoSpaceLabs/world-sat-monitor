@@ -7,7 +7,6 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import {
   INITIAL_VIEW,
-  analysisViewportZoom,
   ROTATION_DEGREES_PER_SECOND,
   inertialCameraLongitude,
   shouldAutoRotate,
@@ -26,7 +25,6 @@ import {
 type RotationReason = "active" | "follow" | "zoom";
 
 type GlobeMapProps = {
-  workspace: "globe" | "analysis";
   basemap: Basemap;
   settingsReady: boolean;
   children?: ReactNode;
@@ -78,7 +76,6 @@ function makeAtmosphereTransparent(map: MapLibreMap) {
 }
 
 export function GlobeMap({
-  workspace,
   basemap,
   settingsReady,
   children,
@@ -105,7 +102,6 @@ export function GlobeMap({
   const fallbackActiveRef = useRef(false);
   const styleTransitionRef = useRef(true);
   const followRef = useRef(followSatellite);
-  const workspaceRef = useRef(workspace);
   const timeScaleRef = useRef(timeScale);
   const earthRotationRef = useRef(0);
   const appliedMapRotationRef = useRef(0);
@@ -113,7 +109,6 @@ export function GlobeMap({
   const callbacksRef = useRef({onMapSession, onMapState, onOrientationChange, onRotationChange});
 
   useEffect(() => { followRef.current = followSatellite; }, [followSatellite]);
-  useEffect(() => { workspaceRef.current = workspace; }, [workspace]);
   useEffect(() => { timeScaleRef.current = timeScale; }, [timeScale]);
   useEffect(() => {
     callbacksRef.current = {onMapSession, onMapState, onOrientationChange, onRotationChange};
@@ -387,20 +382,14 @@ export function GlobeMap({
     const map = mapRef.current;
     map?.easeTo({
       center: [satellite.lon, satellite.lat],
-      zoom: workspace === "analysis" ? map.getZoom() : Math.max(map.getZoom(), 2.4),
+      zoom: Math.max(map.getZoom(), 2.4),
       duration: 900,
     });
-  }, [followSatellite, satellite.lat, satellite.lon, workspace]);
+  }, [followSatellite, satellite.lat, satellite.lon]);
 
   useEffect(() => {
     if (resetKey === 0) return;
-    const map = mapRef.current;
-    if (!map) return;
-    const {clientWidth, clientHeight} = map.getContainer();
-    const zoom = workspaceRef.current === "analysis" ? analysisViewportZoom(clientWidth, clientHeight) : INITIAL_VIEW.zoom;
-    map.easeTo({...INITIAL_VIEW, zoom, duration: 850});
-    // Workspace changes are managed by the host resize effect; only Reset
-    // should restore INITIAL_VIEW.center rather than the shared current centre.
+    mapRef.current?.easeTo({...INITIAL_VIEW, duration: 850});
   }, [resetKey]);
 
   useEffect(() => {
