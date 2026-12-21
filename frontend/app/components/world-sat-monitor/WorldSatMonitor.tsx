@@ -1,8 +1,8 @@
 "use client";
 
 import {AnalysisWorkspace} from "../analysis/AnalysisWorkspace";
-import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent} from "react";
-import {anchorSimulationClock, simulationTimeAt, matchesCursorTime, DEFAULT_ANALYSIS_WINDOW_HOURS, type AnalysisWindowHours, type SimulationClock} from "../../domain/analysis-time";
+import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type KeyboardEvent} from "react";
+import {anchorSimulationClock, simulationTimeAt, matchesCursorTime, shiftAnalysisCursor, DEFAULT_ANALYSIS_WINDOW_HOURS, type AnalysisWindowHours, type SimulationClock} from "../../domain/analysis-time";
 import {SpaceBackground} from "../background/SpaceBackground";
 import {DayNightLayer, type ShadowDebugState} from "../day-night/DayNightLayer";
 import {GlobeMap} from "../globe/GlobeMap";
@@ -98,7 +98,8 @@ export function WorldSatMonitor({workspace = "globe", onNavigate}: {workspace?: 
   const [analysisCenterMs, setAnalysisCenterMs] = useState<number | null>(null);
   const [analysisHours, setAnalysisHours] = useState<AnalysisWindowHours>(DEFAULT_ANALYSIS_WINDOW_HOURS);
   const [miniatureCollapsed, setMiniatureCollapsed] = useState(false);
-  const [miniatureSize, setMiniatureSize] = useState(30);
+  const [miniatureSize, setMiniatureSize] = useState({width:30,height:32});
+  const miniatureDragRef = useRef<{axis:"width"|"height";start:number;value:number;extent:number}|null>(null);
   const [objectsOpen, setObjectsOpen] = useState(workspace === "globe");
   const [groupsOpen, setGroupsOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(workspace === "globe");
@@ -118,29 +119,75 @@ export function WorldSatMonitor({workspace = "globe", onNavigate}: {workspace?: 
   useLayoutEffect(() => {
     const viewport = viewportRef.current, host = globeHostRef.current, sceneHost = sceneHostRef.current;
     if (!viewport || !host || !sceneHost) return;
-    const applyViewport = () => {
+    let ratioTimer: number | undefined;
+    let logicalWidth = 0, logicalHeight = 0;
+    const map = mapSession?.map;
+    const applyViewport = (immediate = false) => {
+      const width = viewport.clientWidth, height = viewport.clientHeight;
+      let ratio = window.devicePixelRatio || 1;
       if (workspace === "analysis") {
-        // Keep the entire scene at the full Globe's logical dimensions.
-        // Scale the rendered result, not camera zoom/distance or projection.
-        const width = viewport.clientWidth, height = viewport.clientHeight;
+        // Retain full logical camera geometry; rasterize at visible physical pixels.
         const fit = fitSceneViewport(width, height, host.clientWidth, host.clientHeight);
         if (!fit) return;
         sceneHost.style.width = `${width}px`;
         sceneHost.style.height = `${height}px`;
         sceneHost.style.transform = `translate(${fit.x}px, ${fit.y}px) scale(${fit.scale})`;
+        ratio *= fit.scale;
       } else {
         sceneHost.style.width = "";
         sceneHost.style.height = "";
         sceneHost.style.transform = "";
       }
-      mapSession?.map.resize();
+      const logicalChanged = width !== logicalWidth || height !== logicalHeight;
+      logicalWidth = width; logicalHeight = height;
+      if (!map) return;
+      window.clearTimeout(ratioTimer);
+      const applyRatio = () => {
+        if (Math.abs(map.getPixelRatio() - ratio) > 0.001) map.setPixelRatio(ratio);
+        else if (logicalChanged) map.resize();
+      };
+      // While dragging only transform the existing framebuffer. Allocate the
+      // new pixel backing once the edge settles rather than clearing every move.
+      if (immediate || logicalChanged) applyRatio();
+      else {
+        const settleRatio = () => {
+          if (miniatureDragRef.current) ratioTimer = window.setTimeout(settleRatio, 150);
+          else applyRatio();
+        };
+        ratioTimer = window.setTimeout(settleRatio, 150);
+      }
     };
-    applyViewport();
-    const observer = new ResizeObserver(applyViewport);
+    applyViewport(true);
+    const observer = new ResizeObserver(() => applyViewport());
     observer.observe(viewport);
     observer.observe(host);
-    return () => observer.disconnect();
+    return () => {observer.disconnect(); window.clearTimeout(ratioTimer);};
   }, [mapSession, workspace]);
+
+  const updateMiniatureDimension = (axis: "width" | "height", value: number) => {
+    const low = axis === "width" ? 25 : 24;
+    const high = 65;
+    setMiniatureSize(size => ({...size,[axis]:Math.max(low,Math.min(high,value))}));
+  };
+  const beginMiniatureResize = (event: PointerEvent<HTMLDivElement>, axis: "width" | "height") => {
+    if (event.button !== 0 || !viewportRef.current) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    miniatureDragRef.current = {axis,start:axis==="width"?event.clientX:event.clientY,value:miniatureSize[axis],extent:axis==="width"?viewportRef.current.clientWidth:window.innerHeight};
+  };
+  const moveMiniatureResize = (event: PointerEvent<HTMLDivElement>) => {
+    const drag = miniatureDragRef.current;
+    if (!drag || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+    const point = drag.axis==="width"?event.clientX:event.clientY;
+    updateMiniatureDimension(drag.axis,drag.value+(point-drag.start)*100/drag.extent);
+  };
+  const resizeMiniatureKey = (event: KeyboardEvent<HTMLDivElement>, axis: "width"|"height") => {
+    const direction = (axis==="width"?event.key==="ArrowRight":event.key==="ArrowDown") ? 1 :
+      (axis==="width"?event.key==="ArrowLeft":event.key==="ArrowUp") ? -1 : 0;
+    if (!direction && event.key!=="Home" && event.key!=="End") return;
+    event.preventDefault();
+    updateMiniatureDimension(axis,event.key==="Home"?0:event.key==="End"?100:miniatureSize[axis]+direction*5);
+  };
   const [basemap, setBasemap] = useState<Basemap>(DEFAULT_BASEMAP);
   const [scene, setScene] = useState<SceneOptions>({...DEFAULT_SCENE_OPTIONS});
   const [followSatellite, setFollowSatellite] = useState(false);
@@ -235,8 +282,10 @@ export function WorldSatMonitor({workspace = "globe", onNavigate}: {workspace?: 
   const handleResumeCursor = useCallback(() => applyTimeScale(appSettings.map.time_scale > 0 ? appSettings.map.time_scale : 1), [applyTimeScale, appSettings.map.time_scale]);
   const centerAnalysisWindow = useCallback(() => setAnalysisCenterMs(getSimulationTimeMs()), [getSimulationTimeMs]);
   const shiftAnalysisWindow = useCallback((direction: number) => {
-    setAnalysisCenterMs(center => (center ?? getSimulationTimeMs()) + direction * analysisHours * 3_600_000);
-  }, [analysisHours, getSimulationTimeMs]);
+    const next = shiftAnalysisCursor(analysisCenterMs, analysisHours, getSimulationTimeMs(), direction);
+    setAnalysisCenterMs(next.centerMs);
+    seekSimulation(next.cursorMs);
+  }, [analysisCenterMs, analysisHours, getSimulationTimeMs, seekSimulation]);
 
   const scheduleSettingsSave = useCallback((next: AppSettings) => {
     if (settingsSaveTimerRef.current !== null) window.clearTimeout(settingsSaveTimerRef.current);
@@ -626,7 +675,7 @@ export function WorldSatMonitor({workspace = "globe", onNavigate}: {workspace?: 
           <button className={`settings-trigger ${settingsOpen?"active":""}`} aria-expanded={settingsOpen} aria-label="Open settings" onClick={()=>{setSettingsOpen(open=>!open);setObjectsOpen(false);setGroupsOpen(false);setDetailsOpen(false);setSatelliteManagerOpen(false);}}><i/><span>SETTINGS</span></button>
         </div>
       </header>
-      <section className={`viewport${analysis ? " analysis-viewport" : ""}${analysis && miniatureCollapsed ? " analysis-globe-collapsed" : ""}`} ref={viewportRef} style={analysis ? {"--analysis-globe-width":`${miniatureSize}%`,"--analysis-globe-height":`${miniatureSize+2}vh`} as CSSProperties : undefined}>
+      <section className={`viewport${analysis ? " analysis-viewport" : ""}${analysis && miniatureCollapsed ? " analysis-globe-collapsed" : ""}`} ref={viewportRef} style={analysis ? {"--analysis-globe-width":`${miniatureSize.width}%`,"--analysis-globe-height":`${miniatureSize.height}vh`} as CSSProperties : undefined}>
         <div className="workspace-globe" data-layer="workspace-globe" ref={globeHostRef}>
         <div className="workspace-scene" data-layer="workspace-scene" ref={sceneHostRef}>
         <SpaceBackground enabled={scene.spaceEnvironment} orientation={orientation} solarState={solarState}/>
@@ -646,6 +695,7 @@ export function WorldSatMonitor({workspace = "globe", onNavigate}: {workspace?: 
           ? <div className="legend"><span><i className="sat-symbol"/> GROUP MEMBER</span><span>{appSettings.group_orbit.marker_placement.toUpperCase()}</span><span>{visibleGroupPositions.length}/{displayedGroup?.member_count ?? "--"} READY</span></div>
           : <div className="legend"><span><i className="sat-symbol"/> SATELLITE</span><span><i className="history-symbol"/> HISTORY</span><span><i className="prediction-symbol"/> PREDICTION</span><span><i className="vector-symbol"/> HEADING VECTOR</span></div>}
         <div className="controls"><span>{rotationLabel}</span><span>DRAG CHANGES CAMERA · EARTH KEEPS ROTATING</span><button onClick={handleReset} aria-label="Reset globe camera">RESET VIEW</button></div>
+          {analysis && !miniatureCollapsed && (["width","height"] as const).map(axis=><div key={axis} className={`miniature-resize miniature-resize-${axis}`} role="separator" aria-label={`Resize miniature ${axis}`} aria-orientation={axis==="width"?"vertical":"horizontal"} aria-valuemin={axis==="width"?25:24} aria-valuemax={65} aria-valuenow={Math.round(miniatureSize[axis])} tabIndex={0} onPointerDown={event=>beginMiniatureResize(event,axis)} onPointerMove={moveMiniatureResize} onLostPointerCapture={()=>{miniatureDragRef.current=null;}} onKeyDown={event=>resizeMiniatureKey(event,axis)}/>)}
         </div>
         {analysis && <AnalysisWorkspace
           target={displayTarget.kind === "group" ? displayedGroup?.name ?? `Group ${displayedGroupId}` : displayedManagedSatellite?.name ?? satellite.name}
@@ -656,8 +706,8 @@ export function WorldSatMonitor({workspace = "globe", onNavigate}: {workspace?: 
           snapshotStatus={snapshotStatus} snapshotAt={contactFrame?.at ?? null}
           synthetic={displayTarget.kind === "satellite" && satelliteIsMock}
           groupCoverage={displayTarget.kind === "group" ? {ready:visibleGroupPositions.filter(p=>p.position).length,total:displayedGroup?.member_count ?? null} : null}
-          miniatureCollapsed={miniatureCollapsed} miniatureSize={miniatureSize}
-          onToggleMiniature={()=>setMiniatureCollapsed(value=>!value)} onMiniatureSize={setMiniatureSize}
+          miniatureCollapsed={miniatureCollapsed}
+          onToggleMiniature={()=>setMiniatureCollapsed(value=>!value)}
           stationCounts={groundStationsLoaded && !groundStationsError ? {managed: groundStations.length, enabled: groundStations.filter(station => station.enabled).length} : null} stationError={Boolean(groundStationsError)}/>}
         {scene.debug && <aside className="debug-overlay" data-layer="debug-overlay" aria-label="Scene debug telemetry"><strong>SCENE DEBUG</strong><dl><div><dt>SIM UTC</dt><dd>{now.toISOString()}</dd></div><div><dt>DISPLAY MODE</dt><dd>{displayTarget.kind.toUpperCase()}</dd></div><div><dt>TIME SCALE</dt><dd>{timeScale}×</dd></div><div><dt>EARTH ROT</dt><dd>{orientation.earthRotationDegrees.toFixed(3)}°</dd></div><div><dt>CAMERA FRAME</dt><dd>{orientation.cameraLockedToEarth ? "EARTH-LOCKED" : "INERTIAL"}</dd></div><div><dt>MAP PROJECTION</dt><dd>{mapProjection.toUpperCase()}</dd></div><div><dt>SUBSOLAR LON</dt><dd>{solarState.longitude.toFixed(3)}°</dd></div><div><dt>SUN RA (ECI)</dt><dd>{solarState.rightAscension.toFixed(3)}°</dd></div><div><dt>CAMERA / SUN Δ</dt><dd>{cameraSunDelta.toFixed(3)}°</dd></div><div><dt>SHADOW RENDER</dt><dd className={shadowDebug.ready ? "ok" : "bad"}>{shadowDebug.ready ? "READY" : "MISSING"}</dd></div><div><dt>SHADOW MESH</dt><dd>{shadowDebug.triangleCount} TRIANGLES</dd></div><div><dt>ORBIT RENDER</dt><dd className={displayTarget.kind === "group" || orbitDebug.ready ? "ok" : "bad"}>{displayTarget.kind === "group" ? `GROUP ${appSettings.group_orbit.marker_placement.toUpperCase()}` : orbitDebug.ready ? "READY" : "MISSING"}</dd></div><div><dt>ORBIT SHADER</dt><dd>{displayTarget.kind === "group" ? "N/A" : orbitDebug.shaderVariant.toUpperCase()}</dd></div><div><dt>ORBIT VERTICES</dt><dd>{displayTarget.kind === "group" ? "N/A" : `${orbitDebug.historyVertices} H · ${orbitDebug.predictionVertices} P · ${orbitDebug.headingVertices} V`}</dd></div><div><dt>ORBIT ERROR</dt><dd className={orbitDebug.error ? "bad" : ""}>{displayTarget.kind === "group" ? "--" : orbitDebug.error ?? "--"}</dd></div><div><dt>SAT ALTITUDE</dt><dd>{displayTarget.kind === "group" ? "--" : `${satellite.altitude.toFixed(1)} km · ${(altitudeRatio * 100).toFixed(2)}% R⊕`}</dd></div><div><dt>GROUP MARKERS</dt><dd>{visibleGroupPositions.length}</dd></div><div><dt>PATH POINTS</dt><dd>{pathActive ? satelliteTrack.length : 0}</dd></div><div><dt>PATH STEP</dt><dd>{pathActive && effectivePathResolution ? `${effectivePathResolution} s` : "--"}</dd></div></dl></aside>}
         {settingsOpen&&<SettingsPanel tab={settingsTab} onTab={setSettingsTab} onClose={()=>setSettingsOpen(false)}>
