@@ -1795,6 +1795,9 @@ vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
         self.assertEqual(created.status,201,created.text())
         station_id=created.json()["id"]
         try:
+            settings=self.context.request.get(BASE_URL+"/api/v1/settings").json()
+            settings["map"]["ground_stations_visible"]=False
+            self.assertEqual(self.context.request.put(BASE_URL+"/api/v1/settings",data=settings).status,200)
             self._open()
             nav=self.page.get_by_role("navigation", name="Workspace", exact=True)
             nav.get_by_role("link", name="Analysis", exact=True).click()
