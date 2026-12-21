@@ -833,6 +833,34 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertEqual(refreshes,[catalogue+"/satnogs/refresh",catalogue+"/refresh"])
 
     def test_ui_014_ground_station_cones_render_and_persist(self):
+        # Observe real volume draw calls: opaque destination alpha must stay
+        # opaque under translucent meshes, including overlapping triangles.
+        self.page.add_init_script("""
+          window.__coneBlendProbe = {draws: 0, invalid: 0};
+          const proto = WebGL2RenderingContext.prototype;
+          const original = proto.drawArrays;
+          const conePrograms = new WeakMap();
+          proto.drawArrays = function(...args) {
+            const program = this.getParameter(this.CURRENT_PROGRAM);
+            if (program) {
+              if (!conePrograms.has(program)) {
+                conePrograms.set(program,
+                  this.getUniformLocation(program, "u_outline") !== null &&
+                  this.getUniformLocation(program, "u_opacity") !== null);
+              }
+              if (conePrograms.get(program) && args[2] > 0) {
+                window.__coneBlendProbe.draws++;
+                if (!this.isEnabled(this.BLEND) ||
+                    this.getParameter(this.BLEND_SRC_ALPHA) !== this.ONE ||
+                    this.getParameter(this.BLEND_DST_ALPHA) !== this.ONE_MINUS_SRC_ALPHA ||
+                    this.getParameter(this.BLEND_EQUATION_ALPHA) !== this.FUNC_ADD) {
+                  window.__coneBlendProbe.invalid++;
+                }
+              }
+            }
+            return original.apply(this, args);
+          };
+        """)
         self._open()
         self._settings("ORBITAL").get_by_role("button",name="ORBIT",exact=True).click()
         name = "QA-CONE-" + uuid.uuid4().hex[:8]
@@ -863,6 +891,9 @@ class BrowserSmokeTests(unittest.TestCase):
             expect(status).to_have_attribute("data-ready", "true", timeout=20000)
             expect(status).not_to_have_attribute("data-vertices", "0")
             self.page.wait_for_timeout(350)
+            self.page.wait_for_function("() => window.__coneBlendProbe.draws > 2")
+            self.assertEqual(self.page.evaluate("() => window.__coneBlendProbe.invalid"), 0,
+                             "Volume draws must preserve opaque Earth framebuffer alpha")
             after = self._capture_globe("cone-on")
             self.assertGreater(pixel_difference(before, after), 0.015,
                                "Enabled cone did not change actual globe pixels")

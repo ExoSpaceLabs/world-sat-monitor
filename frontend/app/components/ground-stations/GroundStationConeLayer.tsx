@@ -149,7 +149,10 @@ class ConeLayer implements CustomLayerInterface{
       gl.uniform1f(shader.u("u_street"),usesStreetContrast(this.map)?1:0);
       // Read the shared Earth depth buffer, but never write translucent lines into it.
       gl.depthMask(false);gl.disable(gl.STENCIL_TEST);gl.disable(gl.CULL_FACE);
-      gl.enable(gl.BLEND);gl.blendEquation(gl.FUNC_ADD);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+      // Straight-alpha RGB, source-over framebuffer alpha. Using SRC_ALPHA for
+      // alpha too squares the source alpha and punches holes in opaque Earth.
+      gl.enable(gl.BLEND);gl.blendEquation(gl.FUNC_ADD);
+      gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
       gl.uniform1f(shader.u("u_opacity"),this.opacity);
       gl.uniform1f(shader.u("u_outline"),0);
       gl.bindBuffer(gl.ARRAY_BUFFER,globe?this.globeSurface:this.flatSurface);
