@@ -9,6 +9,7 @@ import {
   createCameraFrame,
   directionFromCoordinates,
   globeRadiusPixels,
+  fitSceneViewport,
   inertialCameraLongitude,
   shouldAutoRotate,
   shouldLockCameraToEarth,
@@ -79,4 +80,12 @@ test("camera frame locks at close zoom while Earth rotation remains continuous",
   assert.equal(shouldAutoRotate({followSatellite: true, zoom: 1}), false);
   assert.equal(shouldLockCameraToEarth({followSatellite: false, zoom: AUTO_ROTATION_MAX_ZOOM - 0.01}), false);
   assert.equal(shouldLockCameraToEarth({followSatellite: false, zoom: AUTO_ROTATION_MAX_ZOOM}), true);
+});
+
+test("analysis scene contains the full logical viewport without changing its aspect ratio", () => {
+  assert.deepEqual(fitSceneViewport(1200, 800, 360, 240), {scale: 0.3, x: 0, y: 0});
+  assert.deepEqual(fitSceneViewport(1200, 800, 300, 240), {scale: 0.25, x: 0, y: 20});
+  assert.deepEqual(fitSceneViewport(1200, 800, 600, 200), {scale: 0.25, x: 150, y: 0});
+  assert.equal(fitSceneViewport(0, 800, 300, 240), null);
+  assert.equal(fitSceneViewport(1200, 800, NaN, 240), null);
 });

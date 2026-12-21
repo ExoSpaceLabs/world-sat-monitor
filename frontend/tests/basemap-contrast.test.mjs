@@ -146,7 +146,11 @@ test("basemap replacement invalidates custom layer sessions and avoids style dif
 test("globe construction waits for persisted settings and exposes the installed basemap",async()=>{
   const monitor=await source(new URL("../app/components/world-sat-monitor/WorldSatMonitor.tsx",import.meta.url));
   const globe=await source(globeMapUrl);
-  assert.match(monitor,/<GlobeMap settingsReady=\{settingsLoaded\} basemap=\{basemap\}/);
+  // Assert the actual wiring, independent of JSX prop ordering.
+  const globeElement=monitor.match(/<GlobeMap\b[^>]*>/)?.[0];
+  assert.ok(globeElement,"GlobeMap must be mounted by the persistent monitor");
+  assert.match(globeElement,/\bsettingsReady=\{settingsLoaded\}/);
+  assert.match(globeElement,/\bbasemap=\{basemap\}/);
   assert.match(globe,/if \(!settingsReady\) return;/);
   assert.ok(globe.indexOf("if (!settingsReady) return;")<globe.indexOf("new maplibre.Map"));
   assert.match(globe,/\}, \[settingsReady\]\);/);

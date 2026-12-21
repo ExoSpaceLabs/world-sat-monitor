@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import {AnalysisWorkspace} from "../analysis/AnalysisWorkspace";
-import {useCallback, useEffect, useMemo, useRef, useState} from "react";
+import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {SpaceBackground} from "../background/SpaceBackground";
 import {DayNightLayer, type ShadowDebugState} from "../day-night/DayNightLayer";
 import {GlobeMap} from "../globe/GlobeMap";
@@ -24,7 +24,7 @@ import {DetailsPanel, SatelliteManager, SatellitePanel} from "../satellite/Satel
 import {MapSettingsPanel} from "../settings/MapSettingsPanel";
 import {SettingsPanel,type SettingsTab} from "../settings/SettingsPanel";
 import {GroundStationSettings} from "../settings/GroundStationSettings";
-import {INITIAL_UTC, INITIAL_VIEW, normalizeLongitude, type SceneOrientation} from "../../domain/scene";
+import {fitSceneViewport, INITIAL_UTC, INITIAL_VIEW, normalizeLongitude, type SceneOrientation} from "../../domain/scene";
 import {
   EARTH_RADIUS_KM,
   MOCK_SATELLITE,
@@ -102,13 +102,35 @@ export function WorldSatMonitor({workspace = "globe"}: {workspace?: "globe" | "a
   const [groundStationsRefresh,setGroundStationsRefresh] = useState(0);
   const [mapState, setMapState] = useState<MapState>("loading");
   const [mapSession, setMapSession] = useState<MapSession | null>(null);
+  const viewportRef = useRef<HTMLElement>(null);
   const globeHostRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!mapSession || !globeHostRef.current) return;
-    const observer = new ResizeObserver(() => mapSession.map.resize());
-    observer.observe(globeHostRef.current);
+  const sceneHostRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current, host = globeHostRef.current, sceneHost = sceneHostRef.current;
+    if (!viewport || !host || !sceneHost) return;
+    const applyViewport = () => {
+      if (workspace === "analysis") {
+        // Keep the entire scene at the full Globe's logical dimensions.
+        // Scale the rendered result, not camera zoom/distance or projection.
+        const width = viewport.clientWidth, height = viewport.clientHeight;
+        const fit = fitSceneViewport(width, height, host.clientWidth, host.clientHeight);
+        if (!fit) return;
+        sceneHost.style.width = `${width}px`;
+        sceneHost.style.height = `${height}px`;
+        sceneHost.style.transform = `translate(${fit.x}px, ${fit.y}px) scale(${fit.scale})`;
+      } else {
+        sceneHost.style.width = "";
+        sceneHost.style.height = "";
+        sceneHost.style.transform = "";
+      }
+      mapSession?.map.resize();
+    };
+    applyViewport();
+    const observer = new ResizeObserver(applyViewport);
+    observer.observe(viewport);
+    observer.observe(host);
     return () => observer.disconnect();
-  }, [mapSession]);
+  }, [mapSession, workspace]);
   const [basemap, setBasemap] = useState<Basemap>(DEFAULT_BASEMAP);
   const [scene, setScene] = useState<SceneOptions>({...DEFAULT_SCENE_OPTIONS});
   const [followSatellite, setFollowSatellite] = useState(false);
@@ -541,8 +563,9 @@ export function WorldSatMonitor({workspace = "globe"}: {workspace?: "globe" | "a
           <button className={`settings-trigger ${settingsOpen?"active":""}`} aria-expanded={settingsOpen} aria-label="Open settings" onClick={()=>{setSettingsOpen(open=>!open);setObjectsOpen(false);setGroupsOpen(false);setDetailsOpen(false);setSatelliteManagerOpen(false);}}><i/><span>SETTINGS</span></button>
         </div>
       </header>
-      <section className={`viewport${analysis ? " analysis-viewport" : ""}`}>
+      <section className={`viewport${analysis ? " analysis-viewport" : ""}`} ref={viewportRef}>
         <div className="workspace-globe" data-layer="workspace-globe" ref={globeHostRef}>
+        <div className="workspace-scene" data-layer="workspace-scene" ref={sceneHostRef}>
         <SpaceBackground enabled={scene.spaceEnvironment} orientation={orientation} solarState={solarState}/>
         <GlobeMap settingsReady={settingsLoaded} basemap={basemap} followSatellite={displayTarget.kind === "satellite" && followSatellite && selectedPositionReady} resetKey={resetKey} satellite={satellite} themeBaseColor={appSettings.map.themed_base_color} themeContrast={appSettings.map.themed_contrast} timeResetKey={timeResetKey} timeScale={timeScale} onMapSession={setMapSession} onMapState={setMapState} onOrientationChange={setOrientation} onRotationChange={handleRotationChange}>
           <DayNightLayer enabled={scene.spaceEnvironment} mapSession={mapSession} onDebugState={handleShadowDebugChange} opacity={scene.shadowOpacity} solarState={solarState}/>
@@ -552,6 +575,7 @@ export function WorldSatMonitor({workspace = "globe"}: {workspace?: "globe" | "a
         <GroundStationLayer mapSession={mapSession} stations={shownGroundStations} visible={appSettings.map.ground_stations_visible} names={appSettings.map.ground_station_names_visible}/>
         <GroupSatelliteLayer mapSession={mapSession} positions={visibleGroupPositions} selectedNoradId="" settings={appSettings.group_orbit} onSelect={handleDisplayedSatelliteChange}/>
         {selectedPositionReady && <SatelliteLayer mapSession={mapSession} satellite={satellite} track={pathActive ? satelliteTrack : []} selected onSelect={handleSatelliteSelect} onDebugState={handleOrbitDebugChange}/>} 
+        </div>
         <div className="eyebrow">ORBITAL VIEW / EARTH DETAIL</div>
         <div className="coordinates">{formatCoordinate(orientation.latitude, "N", "S")}&nbsp;&nbsp; {formatCoordinate(orientation.longitude, "E", "W")}&nbsp;&nbsp; Z{orientation.zoom.toFixed(1)}</div>
         <div className="map-credit"><BasemapCredit basemap={basemap}/></div>

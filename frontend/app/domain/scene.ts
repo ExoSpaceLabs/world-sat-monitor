@@ -142,3 +142,15 @@ export function cameraRayToInertial(
   const inverseLength = 1 / Math.hypot(x, y, z);
   return {x: x * inverseLength, y: y * inverseLength, z: z * inverseLength};
 }
+
+/** Uniformly contain the full logical viewport in a compact scene frame.
+ * Keeping the renderer's original dimensions preserves its camera/projection. */
+export function fitSceneViewport(fullWidth: number, fullHeight: number, frameWidth: number, frameHeight: number) {
+  if (![fullWidth, fullHeight, frameWidth, frameHeight].every(value => Number.isFinite(value) && value > 0)) return null;
+  const scale = Math.min(1, frameWidth / fullWidth, frameHeight / fullHeight);
+  return {
+    scale,
+    x: (frameWidth - fullWidth * scale) / 2,
+    y: (frameHeight - fullHeight * scale) / 2,
+  };
+}

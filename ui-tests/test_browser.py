@@ -1541,7 +1541,25 @@ vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
         self.page.evaluate("""() => {
             window.__analysisCanvas = document.querySelector("[data-layer='globe-map'] canvas.maplibregl-canvas");
             window.__analysisWidth = window.__analysisCanvas.width;
+            window.__analysisHeight = window.__analysisCanvas.height;
         }""")
+        coordinates = self.page.locator(".coordinates")
+        expect(coordinates).to_contain_text(re.compile(r"Z1[.][34]"))
+        # A non-default close-up must survive navigation, not zoom out to Earth.
+        details = self.page.get_by_role("button", name="Toggle display details")
+        if details.get_attribute("aria-expanded") == "true":
+            details.click()
+        canvas.hover(position={"x": 800, "y": 350})
+        for _ in range(3):
+            self.page.mouse.wheel(0, -600)
+        self.page.wait_for_function(
+            """() => {
+                const m = document.querySelector('.coordinates')?.textContent?.match(/Z([0-9.]+)/);
+                return m && Number(m[1]) >= 2.4 && Number(m[1]) < 17;
+            }""", timeout=15000)
+        # Allow the wheel animation to settle to sample the final shared zoom.
+        self.page.wait_for_timeout(1000)
+        closeup = float(re.search(r"Z([0-9.]+)", coordinates.inner_text()).group(1))
         nav = self.page.get_by_role("navigation", name="Workspace", exact=True)
         nav.get_by_role("link", name="Analysis", exact=True).click()
         expect(self.page).to_have_url(re.compile(r"/analysis/?$"))
@@ -1553,16 +1571,55 @@ vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
         expect(about).to_be_visible()
         self.page.wait_for_function("""() => {
             const canvas = document.querySelector("[data-layer='globe-map'] canvas.maplibregl-canvas");
-            return canvas === window.__analysisCanvas && canvas.width > 0 && canvas.width < window.__analysisWidth;
+            if (canvas !== window.__analysisCanvas || canvas.width !== window.__analysisWidth ||
+                canvas.height !== window.__analysisHeight) return false;
+            const rect = canvas.getBoundingClientRect();
+            const sx = rect.width / canvas.clientWidth, sy = rect.height / canvas.clientHeight;
+            return sx > 0 && sx < 1 && Math.abs(sx - sy) < 0.01;
+        }""", timeout=15000)
+        self.page.wait_for_function("""zoom => {
+            const m = document.querySelector('.coordinates')?.textContent?.match(/Z([0-9.]+)/);
+            return m && Math.abs(Number(m[1]) - zoom) < 0.11;
+        }""", arg=closeup, timeout=15000)
+        # A smaller browser must still contain the full logical scene at the same zoom.
+        self.page.set_viewport_size({"width": 1080, "height": 700})
+        self.page.wait_for_function("""() => {
+            const canvas = document.querySelector("[data-layer='globe-map'] canvas.maplibregl-canvas");
+            const rect = canvas.getBoundingClientRect();
+            const parent = document.querySelector("[data-layer='workspace-globe']").getBoundingClientRect();
+            return rect.width <= parent.width + 1 && rect.height <= parent.height + 1 &&
+              canvas.clientWidth > rect.width && Math.abs(rect.width/canvas.clientWidth - rect.height/canvas.clientHeight) < 0.01;
         }""")
+        self.page.wait_for_function("""zoom => {
+            const m = document.querySelector('.coordinates')?.textContent?.match(/Z([0-9.]+)/);
+            return m && Math.abs(Number(m[1]) - zoom) < 0.11;
+        }""", arg=closeup)
+        self.page.set_viewport_size({"width": 1280, "height": 800})
         nav.get_by_role("link", name="Globe", exact=True).click()
         expect(self.page).to_have_url(BASE_URL + "/")
         expect(nav.get_by_role("link", name="Globe", exact=True)).to_have_attribute("aria-current", "page")
         expect(self.page.get_by_role("region", name="Orbital analysis", exact=True)).to_have_count(0)
         self.page.wait_for_function("""() => {
             const canvas = document.querySelector("[data-layer='globe-map'] canvas.maplibregl-canvas");
-            return canvas === window.__analysisCanvas && canvas.width === window.__analysisWidth;
+            return canvas === window.__analysisCanvas && canvas.width === window.__analysisWidth &&
+              Math.abs(canvas.getBoundingClientRect().width - canvas.clientWidth) < 1;
         }""")
+        self.page.wait_for_function("""zoom => {
+            const m = document.querySelector('.coordinates')?.textContent?.match(/Z([0-9.]+)/);
+            return m && Math.abs(Number(m[1]) - zoom) < 0.11;
+        }""", arg=closeup, timeout=15000)
+        nav.get_by_role("link", name="Analysis", exact=True).click()
+        expect(self.page).to_have_url(re.compile(r"/analysis/?$"))
+        # Scaled scene remains interactive; zoom gestures change the same camera.
+        canvas.hover(position={"x": 50, "y": 70})
+        for _ in range(2):
+            self.page.mouse.wheel(0, 400)
+        self.page.wait_for_function("""zoom => {
+            const m = document.querySelector('.coordinates')?.textContent?.match(/Z([0-9.]+)/);
+            return m && Number(m[1]) < zoom - 0.3;
+        }""", arg=closeup, timeout=15000)
+        self.page.get_by_role("button", name="Reset globe camera").click()
+        expect(coordinates).to_contain_text(re.compile(r"Z1[.][34]"), timeout=15000)
         self.page.goto(BASE_URL + "/analysis", wait_until="domcontentloaded")
         expect(self.page.locator("footer")).to_contain_text("API ONLINE", timeout=45000)
         expect(self.page.locator("footer")).to_contain_text("MAP READY", timeout=45000)
@@ -1571,6 +1628,11 @@ vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
         expect(canvas).to_be_visible()
         expect(about).to_have_count(1)
         expect(about).to_be_visible()
+        expect(coordinates).to_contain_text(re.compile(r"Z1[.][34]"), timeout=15000)
+        self.page.wait_for_function("""() => {
+            const canvas = document.querySelector("[data-layer='globe-map'] canvas.maplibregl-canvas");
+            return canvas.getBoundingClientRect().width < canvas.clientWidth;
+        }""", timeout=15000)
         about.click()
         expect(self.page.get_by_label("About WorldSat Monitor", exact=True)).to_be_visible()
         self.page.get_by_role("button", name="Close about panel", exact=True).click()
