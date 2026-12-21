@@ -19,9 +19,7 @@ type AnalysisProps = {
   synthetic: boolean;
   groupCoverage: {ready:number;total:number|null} | null;
   miniatureCollapsed: boolean;
-  miniatureSize: number;
   onToggleMiniature: () => void;
-  onMiniatureSize: (size: number) => void;
   stationCounts: {managed: number; enabled: number} | null;
   stationError: boolean;
 };
@@ -35,7 +33,7 @@ export function AnalysisWorkspace({
   target, mode, utc, timeScale, windowCenterMs, windowHours, onWindowHours,
   onCenterWindow, onShiftWindow, onSeek, onPause, onResume, onCurrentUtc,
   snapshotStatus, snapshotAt, synthetic, groupCoverage,
-  miniatureCollapsed, miniatureSize, onToggleMiniature, onMiniatureSize,
+  miniatureCollapsed, onToggleMiniature,
   stationCounts, stationError,
 }: AnalysisProps) {
   const window = windowCenterMs === null ? null : analysisWindow(windowCenterMs, windowHours);
@@ -62,7 +60,6 @@ export function AnalysisWorkspace({
         </dl>
         <div className="analysis-miniature-controls">
           <button type="button" className="analysis-action" aria-expanded={!miniatureCollapsed} onClick={onToggleMiniature}>{miniatureCollapsed ? "Show globe" : "Hide globe"}</button>
-          <label>Miniature size <input type="range" min="25" max="45" step="5" aria-label="Miniature size" value={miniatureSize} disabled={miniatureCollapsed} onChange={event=>onMiniatureSize(Number(event.target.value))}/></label>
         </div>
       </section>
       <section className="analysis-main" aria-label="Orbital analysis">
@@ -82,14 +79,15 @@ export function AnalysisWorkspace({
             <button type="button" className="analysis-action" disabled={!window || !utc} onClick={()=>onShiftWindow(-1)}>Previous window</button>
             <label>Window <select aria-label="Timeline window" value={windowHours} onChange={event=>onWindowHours(Number(event.target.value) as AnalysisWindowHours)}>{ANALYSIS_WINDOW_HOURS.map(hours=><option key={hours} value={hours}>{hours} h</option>)}</select></label>
             <button type="button" className="analysis-action" disabled={!window || !utc} onClick={()=>onShiftWindow(1)}>Next window</button>
-            <button type="button" className="analysis-action" disabled={!utc} onClick={onCenterWindow}>Center on cursor</button>
+            <button type="button" className="analysis-action" disabled={!utc} onClick={onCenterWindow}>Center window on cursor</button>
+            <button type="button" className="analysis-action" disabled={!window || !utc} onClick={()=>{if(window)onSeek(cursorTime(window.startMs,window.minutes,window.minutes/2));}}>Seek window center</button>
           </div>
           <input type="range" aria-label="Timeline UTC cursor" min={0} max={window?.minutes ?? 1} step={1} value={offset}
             disabled={!window || !utc}
             aria-valuetext={window ? utcLabel(cursorTime(window.startMs,window.minutes,offset)) : undefined}
             onChange={event=>{if(window)onSeek(cursorTime(window.startMs,window.minutes,Number(event.target.value)));}}/>
           <div className="analysis-window-labels"><time>{window ? utcLabel(window.startMs) : "—"}</time><time>{window ? utcLabel(window.endMs) : "—"}</time></div>
-          {outsideWindow && <p className="analysis-muted">Cursor is outside this window. Center on cursor or select a time within the window.</p>}
+          {outsideWindow && <p className="analysis-muted">Cursor is outside this window. Center window on cursor or select a time within the window.</p>}
         </section>
         <div className="analysis-empty">
           <p>Contact prediction data is not connected yet.</p>
