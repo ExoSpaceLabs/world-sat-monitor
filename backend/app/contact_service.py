@@ -67,12 +67,10 @@ def expected_cadence(job):
 
 
 def _check_requested(connection, key: ProductKey, path: str | Path) -> None:
-    if not read_live_scope(path).visible:
-        raise ObsoleteProduct("global station visibility disabled")
-    requested = product_still_requested(connection, key)
+    requested = product_still_requested(connection, key, live_visible=read_live_scope(path).visible)
     connection.commit()
     if not requested:
-        raise ObsoleteProduct("station or propagation generation changed")
+        raise ObsoleteProduct("station, propagation generation or demand changed")
 
 
 def _samples(job, guard, path, count: list[int]) -> Iterator[ContactSample]:
@@ -99,19 +97,22 @@ def run_contact_once(path: str | Path | None = None) -> bool:
     """Reconcile at most one pair. Durable claim, crash recovery, bounded memory."""
     path = settings.app_settings_path if path is None else path
     scope = read_live_scope(path)
-    if not scope.visible:
-        return False
     with connect() as guard:
         acquired = guard.execute("SELECT pg_try_advisory_lock(%s) AS locked",
                                  (CONTACT_WORKER_LOCK,)).fetchone()["locked"]
         guard.commit()
         if not acquired:
             return False
+        if not scope.visible:
+            active = guard.execute("SELECT EXISTS(SELECT 1 FROM contact_analysis_leases WHERE expires_at>NOW()) AS active").fetchone()["active"]
+            guard.commit()
+            if not active:
+                return False
         # Session lock is released automatically when this connection closes,
         # including after a worker crash. Never hold a write transaction while
         # traversing a potentially long trajectory.
         stations = select_station_geometries(guard)
-        job = claim_next_product(guard, stations)
+        job = claim_next_product(guard, stations, live_visible=scope.visible)
         guard.commit()
         if job is None:
             return False
