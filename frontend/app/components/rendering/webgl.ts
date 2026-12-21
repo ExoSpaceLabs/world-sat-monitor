@@ -100,11 +100,13 @@ export function drawFullscreen(runtime: FullscreenWebGL) {
 }
 
 export function resizeWebGLCanvas(canvas: HTMLCanvasElement, maxPixelRatio = 2) {
-  const bounds = canvas.getBoundingClientRect();
-  if (bounds.width <= 0 || bounds.height <= 0) return false;
+  // Layout dimensions are the logical viewport; a compact workspace can
+  // scale the complete scene with CSS without changing its render resolution.
+  const layoutWidth = canvas.clientWidth, layoutHeight = canvas.clientHeight;
+  if (layoutWidth <= 0 || layoutHeight <= 0) return false;
   const pixelRatio = Math.min(window.devicePixelRatio || 1, maxPixelRatio);
-  const width = Math.max(1, Math.round(bounds.width * pixelRatio));
-  const height = Math.max(1, Math.round(bounds.height * pixelRatio));
+  const width = Math.max(1, Math.round(layoutWidth * pixelRatio));
+  const height = Math.max(1, Math.round(layoutHeight * pixelRatio));
   if (canvas.width === width && canvas.height === height) return false;
   canvas.width = width;
   canvas.height = height;
