@@ -35,3 +35,11 @@ export function cursorTime(startMs: number, minutes: number, offset: number) {
 export function matchesCursorTime(at: string | null, cursorMs: number) {
   return at !== null && Date.parse(at) === cursorMs;
 }
+
+/** Move the visible interval and simulation cursor together, keeping their offset. */
+export function shiftAnalysisCursor(centerMs: number | null, hours: AnalysisWindowHours, cursorMs: number, direction: number) {
+  const window = analysisWindow(centerMs ?? cursorMs, hours);
+  const center = cursorMs < window.startMs || cursorMs > window.endMs ? cursorMs : (centerMs ?? cursorMs);
+  const delta = Math.sign(direction) * hours * 3_600_000;
+  return {centerMs: center + delta, cursorMs: cursorMs + delta};
+}
