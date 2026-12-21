@@ -116,15 +116,6 @@ export function globeRadiusPixels(zoom: number, latitude = 0) {
   return worldSize / (2 * Math.PI * Math.max(0.08, latitudeScale));
 }
 
-// Compact views need a lower camera zoom, not a cropped full-size Earth.
-export const ANALYSIS_MIN_ZOOM = -2;
-export function analysisViewportZoom(width: number, height: number, latitude = INITIAL_VIEW.center[1]) {
-  const diameter = 0.70 * Math.min(width, height);
-  if (!Number.isFinite(diameter) || diameter <= 0) return INITIAL_VIEW.zoom;
-  const zoom = Math.log2(diameter / (2 * globeRadiusPixels(0, latitude)));
-  return Math.max(ANALYSIS_MIN_ZOOM, Math.min(INITIAL_VIEW.zoom, zoom));
-}
-
 export function dot(left: Vector3, right: Vector3) {
   return left.x * right.x + left.y * right.y + left.z * right.z;
 }
@@ -150,4 +141,16 @@ export function cameraRayToInertial(
   const z = frame.right.z * ray.x + frame.up.z * ray.y + frame.forward.z * forwardScale;
   const inverseLength = 1 / Math.hypot(x, y, z);
   return {x: x * inverseLength, y: y * inverseLength, z: z * inverseLength};
+}
+
+/** Uniformly contain the full logical viewport in a compact scene frame.
+ * Keeping the renderer's original dimensions preserves its camera/projection. */
+export function fitSceneViewport(fullWidth: number, fullHeight: number, frameWidth: number, frameHeight: number) {
+  if (![fullWidth, fullHeight, frameWidth, frameHeight].every(value => Number.isFinite(value) && value > 0)) return null;
+  const scale = Math.min(1, frameWidth / fullWidth, frameHeight / fullHeight);
+  return {
+    scale,
+    x: (frameWidth - fullWidth * scale) / 2,
+    y: (frameHeight - fullHeight * scale) / 2,
+  };
 }
