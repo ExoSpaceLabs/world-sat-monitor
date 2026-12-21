@@ -192,8 +192,7 @@ function createStarRuntime(fullscreen: FullscreenWebGL) {
 function drawStars(runtime: SkyRuntime, state: SkyState) {
   const {canvas, gl} = runtime;
   const frame = createCameraFrame(state.orientation);
-  const bounds = canvas.getBoundingClientRect();
-  const pixelRatio = bounds.width > 0 ? canvas.width / bounds.width : 1;
+  const pixelRatio = canvas.clientWidth > 0 ? canvas.width / canvas.clientWidth : 1;
 
   gl.useProgram(runtime.starProgram);
   gl.bindBuffer(gl.ARRAY_BUFFER, runtime.starBuffer);
