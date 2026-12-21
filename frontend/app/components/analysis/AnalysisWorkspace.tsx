@@ -1,3 +1,6 @@
+import {ContactTimeline} from "./ContactTimeline";
+import type {ContactRenderFrame} from "../../domain/contact";
+import type {GroundStation} from "../../domain/ground-station";
 import {ANALYSIS_WINDOW_HOURS, analysisWindow, cursorMinute, cursorTime, type AnalysisWindowHours} from "../../domain/analysis-time";
 
 type AnalysisProps = {
@@ -22,6 +25,14 @@ type AnalysisProps = {
   onToggleMiniature: () => void;
   stationCounts: {managed: number; enabled: number} | null;
   stationError: boolean;
+  timelineFrame: ContactRenderFrame|null;
+  stations: GroundStation[];
+  stationsLoaded:boolean;
+  satelliteNames:{id:number;name:string}[];
+  selectedTimelineSatellite:number|null;
+  onTimelineSatellite:(id:number)=>void;
+  selectedTimelineStation:number|null;
+  onTimelineStation:(id:number|null)=>void;
 };
 
 function utcLabel(timestamp: number) {
@@ -34,7 +45,8 @@ export function AnalysisWorkspace({
   onCenterWindow, onShiftWindow, onSeek, onPause, onResume, onCurrentUtc,
   snapshotStatus, snapshotAt, synthetic, groupCoverage,
   miniatureCollapsed, onToggleMiniature,
-  stationCounts, stationError,
+  stationCounts, stationError, timelineFrame, stations, stationsLoaded, satelliteNames,
+  selectedTimelineSatellite,onTimelineSatellite,selectedTimelineStation,onTimelineStation,
 }: AnalysisProps) {
   const window = windowCenterMs === null ? null : analysisWindow(windowCenterMs, windowHours);
   const cursorMs = utc?.getTime() ?? null;
@@ -89,10 +101,10 @@ export function AnalysisWorkspace({
           <div className="analysis-window-labels"><time>{window ? utcLabel(window.startMs) : "—"}</time><time>{window ? utcLabel(window.endMs) : "—"}</time></div>
           {outsideWindow && <p className="analysis-muted">Cursor is outside this window. Center window on cursor or select a time within the window.</p>}
         </section>
-        <div className="analysis-empty">
-          <p>Contact prediction data is not connected yet.</p>
-          <p>Pass intervals and contact statistics will appear here once the prediction service is qualified.</p>
-        </div>
+        <ContactTimeline stations={stations} stationsLoaded={stationsLoaded} frame={timelineFrame} names={satelliteNames}
+          selectedSatellite={selectedTimelineSatellite} onSatellite={onTimelineSatellite}
+          selectedStation={selectedTimelineStation} onStation={onTimelineStation}
+          start={window?.startMs??null} end={window?.endMs??null} cursor={cursorMs} onSeek={onSeek}/>
       </section>
     </>
   );
