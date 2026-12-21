@@ -251,9 +251,9 @@ export function removeSatelliteGroupMember(groupId: number, satelliteId: number)
   return requestJson<void>(`/api/v1/groups/${groupId}/members/${satelliteId}`, {method: "DELETE"});
 }
 
-export async function getSatelliteGroupPositions(groupId: number, at: Date): Promise<GroupPosition[]> {
+export async function getSatelliteGroupPositions(groupId: number, at: Date, signal?: AbortSignal): Promise<GroupPosition[]> {
   const params = new URLSearchParams({active_only: "false", at: at.toISOString()});
-  return (await requestJson<GroupPositionsResponse>(`/api/v1/groups/${groupId}/positions?${params.toString()}`)).positions;
+  return (await requestJson<GroupPositionsResponse>(`/api/v1/groups/${groupId}/positions?${params.toString()}`, {signal})).positions;
 }
 
 export function requestSatelliteGroupDisplay(groupId: number, settings: GroupOrbitDisplaySettings): Promise<GroupDisplayResponse> {
@@ -267,8 +267,8 @@ export function releaseSatelliteGroupDisplay(groupId: number): Promise<void> {
   return requestJson<void>(`/api/v1/groups/${groupId}/display`, {method: "DELETE"});
 }
 
-export async function getSatellitePosition(noradId: number | string, at: Date): Promise<{satellite: Satellite; isMock: boolean; interpolated: boolean; stateTime:string; satelliteId:number; runId:string|null; positionEcef:[number,number,number]|null}> {
-  const payload = await requestJson<PositionResponse>(`/api/v1/satellites/${encodeURIComponent(String(noradId))}/position?at=${encodeURIComponent(at.toISOString())}`);
+export async function getSatellitePosition(noradId: number | string, at: Date, signal?: AbortSignal): Promise<{satellite: Satellite; isMock: boolean; interpolated: boolean; stateTime:string; satelliteId:number; runId:string|null; positionEcef:[number,number,number]|null}> {
+  const payload = await requestJson<PositionResponse>(`/api/v1/satellites/${encodeURIComponent(String(noradId))}/position?at=${encodeURIComponent(at.toISOString())}`, {signal});
   return {
     satellite: {
       name: payload.satellite.name,
@@ -290,9 +290,10 @@ export async function getSatelliteTrack(
   end: Date,
   resolutionSeconds: number,
   center: Date,
+  signal?: AbortSignal,
 ): Promise<{points: SatelliteTrackPoint[]; resolutionSeconds: number; isMock: boolean}> {
   const params = new URLSearchParams({start: start.toISOString(), end: end.toISOString(), resolution_seconds: String(resolutionSeconds)});
-  const payload = await requestJson<TrackResponse>(`/api/v1/satellites/${encodeURIComponent(String(noradId))}/track?${params.toString()}`);
+  const payload = await requestJson<TrackResponse>(`/api/v1/satellites/${encodeURIComponent(String(noradId))}/track?${params.toString()}`, {signal});
   const centerMs = center.getTime();
   return {
     resolutionSeconds: payload.resolution_seconds,

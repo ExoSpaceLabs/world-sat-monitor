@@ -11,7 +11,7 @@ import unittest
 from io import BytesIO
 import re
 import uuid
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 
 from PIL import Image, ImageChops, ImageDraw, ImageStat
 
@@ -389,6 +389,20 @@ class BrowserSmokeTests(unittest.TestCase):
             expect(self.page.locator("footer")).to_contain_text("GROUP " + name + " DISPLAYED")
             expect(self.page.locator("footer")).to_contain_text("1/1 POSITIONS READY", timeout=30000)
             expect(self.page.get_by_label("Interactive rotating 3D Earth map")).to_be_visible()
+            # AN-02: the batched Group query uses the same frozen UTC cursor.
+            nav = self.page.get_by_role("navigation", name="Workspace", exact=True)
+            nav.get_by_role("link", name="Analysis", exact=True).click()
+            self.page.get_by_label("Timeline window", exact=True).select_option("1")
+            self.page.get_by_role("button", name="Pause simulation", exact=True).click()
+            expect(self.page.get_by_label("Orbital snapshot status", exact=True)).to_have_text("1/1 positions available", timeout=45000)
+            slider = self.page.get_by_role("slider", name="Timeline UTC cursor", exact=True)
+            with self.page.expect_request(lambda req: f"/api/v1/groups/{group_id}/positions?" in req.url, timeout=15000) as captured:
+                slider.press("End")
+            selected = self.page.get_by_label("Timeline cursor UTC", exact=True).inner_text()
+            self.assertEqual(parse_qs(urlsplit(captured.value.url).query)["at"][0], selected)
+            expect(self.page.get_by_label("Orbital snapshot status", exact=True)).to_have_text("1/1 positions available", timeout=45000)
+            expect(self.page.locator("[data-simulation-utc]")).to_have_attribute("data-simulation-utc", selected)
+            self.page.get_by_role("button", name="Current UTC", exact=True).click()
         finally:
             # API cleanup is acceptable in a test fixture; UI creation/display
             # and the group membership were explicitly validated above.
@@ -1542,6 +1556,8 @@ vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
             window.__analysisCanvas = document.querySelector("[data-layer='globe-map'] canvas.maplibregl-canvas");
             window.__analysisWidth = window.__analysisCanvas.width;
             window.__analysisHeight = window.__analysisCanvas.height;
+            window.__analysisLogicalWidth = window.__analysisCanvas.clientWidth;
+            window.__analysisLogicalHeight = window.__analysisCanvas.clientHeight;
         }""")
         coordinates = self.page.locator(".coordinates")
         expect(coordinates).to_contain_text(re.compile(r"Z1[.][34]"))
@@ -1571,11 +1587,14 @@ vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
         expect(about).to_be_visible()
         self.page.wait_for_function("""() => {
             const canvas = document.querySelector("[data-layer='globe-map'] canvas.maplibregl-canvas");
-            if (canvas !== window.__analysisCanvas || canvas.width !== window.__analysisWidth ||
-                canvas.height !== window.__analysisHeight) return false;
+            if (canvas !== window.__analysisCanvas || canvas.clientWidth !== window.__analysisLogicalWidth ||
+                canvas.clientHeight !== window.__analysisLogicalHeight) return false;
             const rect = canvas.getBoundingClientRect();
             const sx = rect.width / canvas.clientWidth, sy = rect.height / canvas.clientHeight;
-            return sx > 0 && sx < 1 && Math.abs(sx - sy) < 0.01;
+            const dpr = window.devicePixelRatio || 1;
+            return sx > 0 && sx < 1 && Math.abs(sx - sy) < 0.01 &&
+                Math.abs(canvas.width - rect.width * dpr) < 3 &&
+                Math.abs(canvas.height - rect.height * dpr) < 3;
         }""", timeout=15000)
         self.page.wait_for_function("""zoom => {
             const m = document.querySelector('.coordinates')?.textContent?.match(/Z([0-9.]+)/);
@@ -1610,6 +1629,14 @@ vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
         }""", arg=closeup, timeout=15000)
         nav.get_by_role("link", name="Analysis", exact=True).click()
         expect(self.page).to_have_url(re.compile(r"/analysis/?$"))
+        # History navigation also uses the retained scene; no document remount.
+        self.page.evaluate("history.back()")
+        expect(self.page).to_have_url(BASE_URL + "/")
+        expect(nav.get_by_role("link", name="Globe", exact=True)).to_have_attribute("aria-current", "page")
+        self.page.evaluate("history.forward()")
+        expect(self.page).to_have_url(re.compile(r"/analysis/?$"))
+        expect(nav.get_by_role("link", name="Analysis", exact=True)).to_have_attribute("aria-current", "page")
+        self.assertTrue(self.page.evaluate("""() => window.__analysisCanvas === document.querySelector("[data-layer='globe-map'] canvas.maplibregl-canvas")"""))
         # Scaled scene remains interactive; zoom gestures change the same camera.
         canvas.hover(position={"x": 50, "y": 70})
         for _ in range(2):
@@ -1636,3 +1663,120 @@ vec4 projectTileFor3D(vec2 p,float h){return vec4(p,h,1.0);}
         about.click()
         expect(self.page.get_by_label("About WorldSat Monitor", exact=True)).to_be_visible()
         self.page.get_by_role("button", name="Close about panel", exact=True).click()
+
+
+    def test_ui_022_analysis_shared_time_cursor(self):
+        """Actual simulation UTC and timestamped position API follow the cursor."""
+        canvas = self._open()
+        nav = self.page.get_by_role("navigation", name="Workspace", exact=True)
+        nav.get_by_role("link", name="Analysis", exact=True).click()
+        expect(self.page).to_have_url(re.compile(r"/analysis/?$"))
+        cursor = self.page.get_by_label("Timeline cursor UTC", exact=True)
+        slider = self.page.get_by_role("slider", name="Timeline UTC cursor", exact=True)
+        snapshot = self.page.get_by_label("Orbital snapshot status", exact=True)
+        clock = self.page.locator("[data-simulation-utc]")
+        expect(slider).to_be_enabled(timeout=15000)
+        self.page.get_by_label("Timeline window", exact=True).select_option("1")
+        # Pause must not unmount the already-rendered orbit or clear its vertices.
+        self.page.wait_for_function("""() => {
+            const scene=document.querySelector('[data-layer="workspace-scene"]');
+            return Number(scene?.dataset.orbitVertices)>0 && !!scene.querySelector('.satellite-marker');
+        }""", timeout=45000)
+        self.page.evaluate("""() => {
+            const scene=document.querySelector('[data-layer="workspace-scene"]');
+            window.__pauseMarker=scene.querySelector('.satellite-marker');
+            window.__pauseDrops=0;
+            window.__pauseObserver=new MutationObserver(records=>{
+                if (Number(scene.dataset.orbitVertices)<=0 || !scene.contains(window.__pauseMarker) ||
+                    records.some(r=>r.type==='attributes' && r.attributeName==='data-orbit-vertices' && Number(r.oldValue)<=0))
+                    window.__pauseDrops++;
+            });
+            window.__pauseObserver.observe(scene,{subtree:true,childList:true,attributes:true,attributeFilter:['data-orbit-vertices'],attributeOldValue:true});
+        }""")
+        self.page.get_by_role("button", name="Pause simulation", exact=True).click()
+        expect(self.page.get_by_role("button", name="Resume simulation", exact=True)).to_be_visible()
+        expect(snapshot).to_have_text(re.compile(r"^(Synthetic|Propagated) orbital position available$"), timeout=45000)
+        initial = cursor.inner_text()
+        expect(clock).to_have_attribute("data-simulation-utc", initial)
+        self.page.wait_for_timeout(1200)
+        expect(cursor).to_have_text(initial)
+        self.assertEqual(self.page.evaluate("""() => {window.__pauseObserver.disconnect();return window.__pauseDrops;}"""),0,"Pause discarded the visible orbit geometry or marker")
+
+        # Seek to a near-future timestamp, requiring the actual backend request.
+        with self.page.expect_request(lambda req: "/api/v1/satellites/999999999/position?" in req.url, timeout=15000) as captured:
+            slider.press("End")
+        selected = cursor.inner_text()
+        self.assertNotEqual(selected, initial)
+        self.assertEqual(parse_qs(urlsplit(captured.value.url).query)["at"][0], selected)
+        expect(clock).to_have_attribute("data-simulation-utc", selected)
+        expect(snapshot).to_have_text(re.compile(r"^(Synthetic|Propagated) orbital position available$"), timeout=45000)
+        expect(self.page.get_by_text("State UTC", exact=False)).to_contain_text(selected[:19], timeout=15000)
+
+        # Window navigation seeks the actual cursor by exactly one window.
+        for button, delta in [("Next window", 3600), ("Previous window", -3600)]:
+            previous = cursor.inner_text()
+            with self.page.expect_request(lambda req: "/api/v1/satellites/999999999/position?" in req.url, timeout=15000) as captured:
+                self.page.get_by_role("button", name=button, exact=True).click()
+            selected = cursor.inner_text()
+            self.assertEqual(parse_qs(urlsplit(captured.value.url).query)["at"][0], selected)
+            self.assertEqual(self.page.evaluate("([a,b]) => (Date.parse(a)-Date.parse(b))/1000",[selected,previous]),delta)
+            expect(snapshot).to_have_text(re.compile(r"^(Synthetic|Propagated) orbital position available$"), timeout=45000)
+        with self.page.expect_request(lambda req: "/api/v1/satellites/999999999/position?" in req.url, timeout=15000) as captured:
+            self.page.get_by_role("button", name="Seek window center", exact=True).click()
+        selected = cursor.inner_text()
+        self.assertEqual(parse_qs(urlsplit(captured.value.url).query)["at"][0], selected)
+        expect(snapshot).to_have_text(re.compile(r"^(Synthetic|Propagated) orbital position available$"), timeout=45000)
+        self.page.get_by_role("button", name="Center window on cursor", exact=True).click()
+        expect(cursor).to_have_text(selected)
+
+        # Navigation and collapsed/resized viewport retain one canvas and time.
+        self.page.evaluate("""() => {window.__cursorCanvas=document.querySelector('[data-layer="globe-map"] canvas.maplibregl-canvas')}""")
+        edge = self.page.get_by_role("separator", name="Resize miniature width", exact=True)
+        size_before = int(edge.get_attribute("aria-valuenow"))
+        box = edge.bounding_box()
+        self.assertIsNotNone(box)
+        x, y = box["x"]+box["width"]/2, box["y"]+box["height"]/2
+        self.page.mouse.move(x,y)
+        self.page.mouse.down()
+        try:
+            self.page.mouse.move(x+100,y,steps=8)
+            expect(canvas).to_be_visible()
+        finally:
+            self.page.mouse.up()
+        size_after = int(edge.get_attribute("aria-valuenow"))
+        self.assertGreater(size_after,size_before)
+        self.page.wait_for_function("""() => {
+            const c=document.querySelector('[data-layer="globe-map"] canvas.maplibregl-canvas');
+            return Math.abs(c.width - c.getBoundingClientRect().width * (window.devicePixelRatio||1)) < 3;
+        }""", timeout=15000)
+        self.page.get_by_role("button", name="Hide globe", exact=True).click()
+        expect(canvas).not_to_be_visible()
+        self.page.get_by_role("button", name="Show globe", exact=True).click()
+        expect(canvas).to_be_visible()
+        nav.get_by_role("link", name="Globe", exact=True).click()
+        expect(clock).to_have_attribute("data-simulation-utc", selected)
+        nav.get_by_role("link", name="Analysis", exact=True).click()
+        expect(cursor).to_have_text(selected)
+        expect(self.page.get_by_label("Timeline window", exact=True)).to_have_value("1")
+        expect(self.page.get_by_role("separator", name="Resize miniature width", exact=True)).to_have_attribute("aria-valuenow",str(size_after))
+        self.assertTrue(self.page.evaluate("""() => window.__cursorCanvas === document.querySelector('[data-layer="globe-map"] canvas.maplibregl-canvas')"""))
+
+        # Negative control: no coverage at a new cursor may not display the old position.
+        pattern = re.compile(r"/api/v1/satellites/999999999/position\?.*")
+        self.page.route(pattern, lambda route: route.fulfill(status=404, json={"detail":"No orbital coverage at requested UTC"}))
+        try:
+            slider.press("Home")
+            missing = cursor.inner_text()
+            self.assertNotEqual(missing, selected)
+            expect(snapshot).to_have_text("Orbital positions unavailable at cursor", timeout=15000)
+            expect(self.page.locator(".satellite-marker")).to_have_count(0)
+            expect(clock).to_have_attribute("data-simulation-utc", missing)
+        finally:
+            self.page.unroute(pattern)
+        self.page.get_by_role("button", name="Resume simulation", exact=True).click()
+        expect(self.page.get_by_role("button", name="Pause simulation", exact=True)).to_be_visible()
+        self.page.wait_for_function("""old => document.querySelector('[data-simulation-utc]')?.dataset.simulationUtc !== old""", arg=missing)
+        self.page.get_by_role("button", name="Current UTC", exact=True).click()
+        self.page.wait_for_function("""() => Math.abs(Date.parse(document.querySelector('[data-simulation-utc]')?.dataset.simulationUtc) - Date.now()) < 4000""")
+        expect(snapshot).to_have_text(re.compile(r"^(Synthetic|Propagated) orbital position available$"), timeout=45000)
+        expect(self.page.get_by_text("Contact prediction data is not connected yet.", exact=True)).to_be_visible()
