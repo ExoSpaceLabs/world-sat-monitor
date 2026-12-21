@@ -59,3 +59,10 @@ footer{z-index:7;border-top:1px solid var(--line);display:flex;align-items:cente
 .analysis-clock input[type=range]{width:100%;margin:0;cursor:ew-resize}
 .analysis-window-labels{justify-content:space-between;color:#91aab4;font:10px ui-monospace,monospace}
 .analysis-clock p{margin:0}
+
+/* Edge splitters live on the viewport, outside the scaled rendering scene. */
+.miniature-resize{position:absolute;z-index:6;touch-action:none;user-select:none;outline-offset:-2px;background:rgba(85,216,232,.16)}
+.miniature-resize:hover,.miniature-resize:focus-visible{background:rgba(85,216,232,.65)}
+.miniature-resize-width{top:0;bottom:0;right:0;width:8px;cursor:ew-resize}
+.miniature-resize-height{left:0;right:8px;bottom:0;height:8px;cursor:ns-resize}
+@media(max-width:800px){.miniature-resize-width{display:none}.miniature-resize-height{right:0}}
